@@ -18,7 +18,7 @@ class ServiceSchedule
 
     private const SOON_DAYS = 14;
 
-    private const SOON_KM_RATIO = 0.1;
+    private const SOON_KM_RATIO = 0.25;
 
     /**
      * Works out the next service due by date and/or by kilometres.
