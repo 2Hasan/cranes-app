@@ -20,6 +20,7 @@
         .open { color: #b3261e; font-weight: bold; }
         .empty { color: #566774; padding: 6px 0; }
         .small { font-size: 8.5pt; color: #566774; }
+        .shaded td { background: #eef1f3; }
     </style>
 </head>
 <body>
@@ -123,31 +124,31 @@
                 @php($schedule = $row['schedule'])
                 @php($hasDate = $schedule['next_date'] !== null)
                 @php($hasKm = $schedule['next_km'] !== null)
-                @php($span = max(1, (int) $hasDate + (int) $hasKm))
-                {{-- The date and the meter each get their own line for the same crane. --}}
-                <tr>
-                    <td rowspan="{{ $span }}">{{ $crane->code }}<br><span class="small">{{ $crane->name ?: $crane->type }}</span></td>
-                    <td rowspan="{{ $span }}">{{ $crane->site?->name ?? '—' }}</td>
-                    <td rowspan="{{ $span }}">{{ $statusLabels[$crane->status->value] ?? '—' }}</td>
-                    <td rowspan="{{ $span }}" dir="ltr">{{ number_format($crane->current_km) }}</td>
+                {{-- Every crane always gets two lines: one for the date and one for the meter. --}}
+                <tr class="shaded">
+                    <td rowspan="2">{{ $crane->code }}<br><span class="small">{{ $crane->name ?: $crane->type }}</span></td>
+                    <td rowspan="2">{{ $crane->site?->name ?? '—' }}</td>
+                    <td rowspan="2">{{ $statusLabels[$crane->status->value] ?? '—' }}</td>
+                    <td rowspan="2" dir="ltr">{{ number_format($crane->current_km) }}</td>
+                    <td>بالتاريخ</td>
                     @if ($hasDate)
-                        <td>بالتاريخ</td>
                         <td dir="ltr">{{ $schedule['next_date'] }}</td>
                         <td>{{ $schedule['days_left'] < 0 ? 'متأخرة '.abs($schedule['days_left']).' يوم' : 'بعد '.$schedule['days_left'].' يوم' }}</td>
                         <td class="{{ $serviceClass($schedule['date_state']) }}">{{ $serviceLabel($schedule['date_state']) }}</td>
                     @else
-                        <td>بالتاريخ</td>
                         <td colspan="3">غير محددة</td>
                     @endif
                 </tr>
-                @if ($hasKm)
-                    <tr>
-                        <td>بالكيلومتر</td>
+                <tr>
+                    <td>بالكيلومتر</td>
+                    @if ($hasKm)
                         <td dir="ltr">{{ number_format($schedule['next_km']) }}</td>
                         <td dir="ltr">{{ $schedule['km_left'] < 0 ? 'تجاوزت '.number_format(-$schedule['km_left']) : 'بعد '.number_format($schedule['km_left']) }} كم</td>
                         <td class="{{ $serviceClass($schedule['km_state']) }}">{{ $serviceLabel($schedule['km_state']) }}</td>
-                    </tr>
-                @endif
+                    @else
+                        <td colspan="3">غير محددة</td>
+                    @endif
+                </tr>
             @endforeach
         </table>
     @endif

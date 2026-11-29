@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use App\Filament\Resources\Tires\TireTransferResource;
 use App\Services\TireStock;
 use Filament\Widgets\StatsOverviewWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
@@ -10,7 +11,7 @@ class TireBalanceOverview extends StatsOverviewWidget
 {
     public static function canView(): bool
     {
-        return auth()->user()?->can('tires.manage') ?? false;
+        return auth()->user()?->hasAnyPermission(TireTransferResource::PERMISSIONS) ?? false;
     }
 
     protected function getColumns(): int|array

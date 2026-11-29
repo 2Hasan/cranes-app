@@ -10,7 +10,7 @@ class TireReportController extends Controller
 {
     public function __invoke(Request $request, TireReportPdf $reportPdf): Response
     {
-        abort_unless($request->user()->can('tires.manage'), 403);
+        abort_unless($request->user()->can('tires.report'), 403);
 
         return response($reportPdf->render(), 200, [
             'Content-Type' => 'application/pdf',

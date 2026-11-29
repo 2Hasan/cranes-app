@@ -42,7 +42,13 @@ class RoleResource extends Resource
         'sites.view_all' => 'رؤية كل المواقع',
         'sites.manage' => 'إدارة المواقع',
         'users.manage' => 'إدارة المستخدمين والأدوار',
-        'tires.manage' => 'إدارة المطاط',
+        'tires.intake' => 'المطاط: إضافة مطاط لموقع',
+        'tires.transfer' => 'المطاط: نقل مطاط',
+        'tires.damage' => 'المطاط: تسجيل تالف',
+        'tires.owner_return' => 'المطاط: رجوع المطاط للمالك',
+        'tires.return' => 'المطاط: تسجيل استرجاع للمطاط',
+        'tires.report' => 'المطاط: تقرير PDF',
+        'tires.logs' => 'المطاط: السجلات (عرض وتعديل وحذف)',
     ];
 
     public static function table(Table $table): Table

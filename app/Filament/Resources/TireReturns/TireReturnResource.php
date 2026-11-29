@@ -145,7 +145,7 @@ class TireReturnResource extends Resource
 
     public static function canViewAny(): bool
     {
-        return auth()->user()?->can('tires.manage') ?? false;
+        return auth()->user()?->can('tires.logs') ?? false;
     }
 
     public static function canCreate(): bool

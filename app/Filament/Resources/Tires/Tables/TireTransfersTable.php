@@ -118,7 +118,8 @@ class TireTransfersTable
                         ));
                     })
                     ->successNotificationTitle('تم تسجيل الاسترجاع')
-                    ->visible(fn (TireTransfer $record): bool => app(TireStock::class)->outstanding($record) > 0),
+                    ->visible(fn (TireTransfer $record): bool => app(TireStock::class)->outstanding($record) > 0
+                        && (auth()->user()?->can('tires.return') ?? false)),
                 ActionGroup::make([
                     Action::make('editTransfer')
                         ->label('تعديل')
@@ -189,7 +190,8 @@ class TireTransfersTable
                     ->label('المزيد')
                     ->icon('heroicon-o-ellipsis-vertical')
                     ->color('gray')
-                    ->size('sm'),
+                    ->size('sm')
+                    ->visible(fn (): bool => auth()->user()?->can('tires.logs') ?? false),
             ]);
     }
 

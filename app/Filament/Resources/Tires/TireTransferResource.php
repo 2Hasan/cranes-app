@@ -38,8 +38,18 @@ class TireTransferResource extends Resource
         ];
     }
 
+    /**
+     * Opening the tire page needs at least one tire permission; each button checks its own.
+     *
+     * @var list<string>
+     */
+    public const PERMISSIONS = [
+        'tires.intake', 'tires.transfer', 'tires.damage', 'tires.owner_return',
+        'tires.return', 'tires.report', 'tires.logs',
+    ];
+
     public static function canViewAny(): bool
     {
-        return auth()->user()?->can('tires.manage') ?? false;
+        return auth()->user()?->hasAnyPermission(self::PERMISSIONS) ?? false;
     }
 }

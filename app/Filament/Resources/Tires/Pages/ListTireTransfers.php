@@ -37,6 +37,7 @@ class ListTireTransfers extends ListRecords
         return [
             Action::make('intake')
                 ->label('إضافة مطاط لموقع')
+                ->visible(fn (): bool => auth()->user()?->can('tires.intake') ?? false)
                 ->icon('heroicon-o-plus')
                 ->schema([
                     self::siteNameField('site_name', 'الموقع'),
@@ -71,6 +72,7 @@ class ListTireTransfers extends ListRecords
                 ->successNotificationTitle('تمت إضافة المطاط'),
             Action::make('transfer')
                 ->label('نقل مطاط')
+                ->visible(fn (): bool => auth()->user()?->can('tires.transfer') ?? false)
                 ->icon('heroicon-o-arrow-right-circle')
                 ->schema([
                     self::siteNameField('from_site_name', 'من موقع'),
@@ -116,6 +118,7 @@ class ListTireTransfers extends ListRecords
                 ->successNotificationTitle('تم تسجيل النقل'),
             Action::make('damage')
                 ->label('تسجيل تالف')
+                ->visible(fn (): bool => auth()->user()?->can('tires.damage') ?? false)
                 ->icon('heroicon-o-exclamation-triangle')
                 ->schema([
                     self::siteNameField('site_name', 'الموقع'),
@@ -150,6 +153,7 @@ class ListTireTransfers extends ListRecords
                 ->successNotificationTitle('تم تسجيل التالف'),
             Action::make('returnToOwner')
                 ->label('رجوع مطاط للمالك')
+                ->visible(fn (): bool => auth()->user()?->can('tires.owner_return') ?? false)
                 ->icon('heroicon-o-arrow-uturn-left')
                 ->schema([
                     self::siteNameField('site_name', 'من الموقع'),
@@ -185,6 +189,7 @@ class ListTireTransfers extends ListRecords
                 ->successNotificationTitle('تم تسجيل الرجوع للمالك'),
             Action::make('report')
                 ->label('تقرير PDF')
+                ->visible(fn (): bool => auth()->user()?->can('tires.report') ?? false)
                 ->icon('heroicon-o-document-text')
                 ->color('gray')
                 ->url(fn (): string => route('tires.report'), shouldOpenInNewTab: true),
@@ -207,6 +212,7 @@ class ListTireTransfers extends ListRecords
                     ->url(TireReturnResource::getUrl()),
             ])
                 ->label('السجلات والتعديل')
+                ->visible(fn (): bool => auth()->user()?->can('tires.logs') ?? false)
                 ->icon('heroicon-o-queue-list')
                 ->button()
                 ->color('gray'),

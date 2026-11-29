@@ -18,14 +18,17 @@ class RolePermissionSeeder extends Seeder
         'admin' => [
             'crane.view', 'crane.manage', 'km.record', 'maintenance.create',
             'fault.create', 'fault.resolve', 'report.export',
-            'sites.view_all', 'sites.manage', 'users.manage', 'tires.manage',
+            'sites.view_all', 'sites.manage', 'users.manage',
+            'tires.intake', 'tires.transfer', 'tires.damage', 'tires.owner_return', 'tires.return', 'tires.report', 'tires.logs',
         ],
         'supervisor' => [
             'crane.view', 'crane.manage', 'km.record', 'maintenance.create',
-            'fault.create', 'fault.resolve', 'report.export', 'sites.view_all', 'tires.manage',
+            'fault.create', 'fault.resolve', 'report.export', 'sites.view_all',
+            'tires.intake', 'tires.transfer', 'tires.damage', 'tires.owner_return', 'tires.return', 'tires.report', 'tires.logs',
         ],
         'technician' => [
-            'crane.view', 'km.record', 'maintenance.create', 'fault.create', 'fault.resolve', 'tires.manage',
+            'crane.view', 'km.record', 'maintenance.create', 'fault.create', 'fault.resolve',
+            'tires.intake', 'tires.transfer', 'tires.damage', 'tires.owner_return', 'tires.return', 'tires.report', 'tires.logs',
         ],
         'viewer' => [
             'crane.view', 'report.export',
