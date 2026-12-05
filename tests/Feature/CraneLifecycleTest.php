@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Crane;
+use App\Models\ServicePlan;
 use App\Models\Site;
 use App\Services\ServiceSchedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -32,22 +33,34 @@ class CraneLifecycleTest extends TestCase
         $crane = Crane::factory()->create([
             'site_id' => $site->getKey(),
             'current_km' => 7082,
+        ]);
+        ServicePlan::factory()->create([
+            'crane_id' => $crane->getKey(),
+            'interval_days' => 90,
+            'interval_km' => 5000,
             'last_service_date' => now()->subDays(100)->toDateString(),
-            'service_interval_days' => 90,
             'last_service_km' => 1000,
-            'service_interval_km' => 5000,
         ]);
 
         $schedule = app(ServiceSchedule::class)->for($crane);
 
         $this->assertSame(ServiceSchedule::STATE_LATE, $schedule['state']);
-        $this->assertSame('متأخرة 10 أيام · تجاوزت 1,082 كم', app(ServiceSchedule::class)->summary($schedule));
+        $this->assertSame('متأخرة 10 أيام · تجاوزت 1,082 كم', app(ServiceSchedule::class)->summary($schedule['urgent']));
     }
 
-    public function test_the_summary_is_a_plain_message_without_a_service_cycle(): void
+    public function test_the_summary_is_a_plain_message_for_a_plan_without_a_cycle(): void
     {
-        $crane = Crane::factory()->create(['service_interval_days' => null, 'service_interval_km' => null]);
+        $crane = Crane::factory()->create();
+        ServicePlan::factory()->create([
+            'crane_id' => $crane->getKey(),
+            'interval_days' => null,
+            'interval_km' => null,
+            'last_service_date' => null,
+            'last_service_km' => null,
+        ]);
 
-        $this->assertSame('لم تُحدد دورة الصيانة', app(ServiceSchedule::class)->summary(app(ServiceSchedule::class)->for($crane)));
+        $urgent = app(ServiceSchedule::class)->for($crane)['urgent'];
+
+        $this->assertSame('لم تُحدد دورة الصيانة', app(ServiceSchedule::class)->summary($urgent));
     }
 }

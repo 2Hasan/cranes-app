@@ -24,6 +24,7 @@ class MaintenanceRecord extends Model
         'technician_name',
         'created_by',
         'type',
+        'service_plan_id',
         'repair_result',
         'performed_on',
         'km',
@@ -49,6 +50,12 @@ class MaintenanceRecord extends Model
     public function crane(): BelongsTo
     {
         return $this->belongsTo(Crane::class);
+    }
+
+    /** @return BelongsTo<ServicePlan, $this> */
+    public function servicePlan(): BelongsTo
+    {
+        return $this->belongsTo(ServicePlan::class);
     }
 
     /** @return BelongsTo<User, $this> */

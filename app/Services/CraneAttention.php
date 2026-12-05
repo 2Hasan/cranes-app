@@ -27,12 +27,13 @@ class CraneAttention
      */
     public function sortedIds(User $user): array
     {
+        $withOpenFaults = array_flip($this->idsWithOpenFaults($user));
         $ranked = [];
 
-        foreach ($this->visibleCranes($user)->get() as $crane) {
+        foreach ($this->visibleCranes($user)->with('servicePlans.serviceRecords')->get() as $crane) {
             $ranked[] = [
                 'id' => $crane->getKey(),
-                'rank' => $this->rankFor($crane),
+                'rank' => $this->rankFor($crane, isset($withOpenFaults[$crane->getKey()])),
                 'code' => $crane->code,
             ];
         }
@@ -51,7 +52,7 @@ class CraneAttention
     {
         $ids = [];
 
-        foreach ($this->visibleCranes($user)->get() as $crane) {
+        foreach ($this->visibleCranes($user)->with('servicePlans.serviceRecords')->get() as $crane) {
             if ($this->schedule->for($crane)['state'] === $state) {
                 $ids[] = $crane->getKey();
             }
@@ -74,14 +75,14 @@ class CraneAttention
             ->all();
     }
 
-    private function rankFor(Crane $crane): int
+    private function rankFor(Crane $crane, bool $hasOpenFaults): int
     {
         $state = $this->schedule->for($crane)['state'];
 
         return match (true) {
             $state === ServiceSchedule::STATE_LATE => self::RANK_LATE,
             $state === ServiceSchedule::STATE_SOON => self::RANK_SOON,
-            $crane->faults()->where('status', '!=', FaultStatus::Resolved->value)->exists() => self::RANK_FAULTS,
+            $hasOpenFaults => self::RANK_FAULTS,
             default => self::RANK_OTHER,
         };
     }

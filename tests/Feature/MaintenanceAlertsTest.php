@@ -6,6 +6,7 @@ use App\Enums\FaultSeverity;
 use App\Enums\FaultStatus;
 use App\Models\Crane;
 use App\Models\Fault;
+use App\Models\ServicePlan;
 use App\Models\Site;
 use App\Models\User;
 use App\Notifications\MaintenanceDigestNotification;
@@ -53,12 +54,17 @@ class MaintenanceAlertsTest extends TestCase
 
     private function overdueCrane(Site $site): Crane
     {
-        return Crane::factory()->create([
-            'site_id' => $site->getKey(),
-            'service_interval_days' => 30,
-            'service_interval_km' => null,
+        $crane = Crane::factory()->create(['site_id' => $site->getKey()]);
+
+        ServicePlan::factory()->create([
+            'crane_id' => $crane->getKey(),
+            'interval_days' => 30,
+            'interval_km' => null,
             'last_service_date' => '2026-01-01',
+            'last_service_km' => null,
         ]);
+
+        return $crane;
     }
 
     public function test_the_digest_goes_only_to_users_who_can_see_the_overdue_crane(): void
@@ -81,10 +87,13 @@ class MaintenanceAlertsTest extends TestCase
     {
         Notification::fake();
 
-        Crane::factory()->create([
-            'site_id' => $this->siteA->getKey(),
-            'service_interval_days' => 90,
+        $crane = Crane::factory()->create(['site_id' => $this->siteA->getKey()]);
+        ServicePlan::factory()->create([
+            'crane_id' => $crane->getKey(),
+            'interval_days' => 90,
+            'interval_km' => null,
             'last_service_date' => '2026-11-01',
+            'last_service_km' => null,
         ]);
 
         $this->userWithRole('admin', $this->siteA);

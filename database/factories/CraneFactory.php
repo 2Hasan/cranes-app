@@ -27,10 +27,6 @@ class CraneFactory extends Factory
             'site_id' => Site::factory(),
             'status' => CraneStatus::Working,
             'current_km' => 0,
-            'service_interval_days' => 90,
-            'service_interval_km' => 5000,
-            'last_service_date' => now()->subDays(30)->toDateString(),
-            'last_service_km' => 0,
         ];
     }
 

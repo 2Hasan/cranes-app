@@ -106,7 +106,7 @@ class UserResource extends Resource
                         $livewire->js($invitation->copyScript($link));
 
                         Notification::make()
-                            ->title('رابط الدعوة (تم نسخه)')
+                            ->title('رابط الدعوة')
                             ->body('أرسل هذا الرابط للمستخدم. ينتهي خلال 48 ساعة:'."\n".$link)
                             ->success()
                             ->persistent()

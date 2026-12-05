@@ -29,7 +29,7 @@ class CraneStatsOverview extends StatsOverviewWidget
 
         $late = 0;
         $soon = 0;
-        foreach ((clone $cranes)->get() as $crane) {
+        foreach ((clone $cranes)->with('servicePlans.serviceRecords')->get() as $crane) {
             $state = app(ServiceSchedule::class)->for($crane)['state'];
 
             $late += $state === ServiceSchedule::STATE_LATE ? 1 : 0;
@@ -48,13 +48,13 @@ class CraneStatsOverview extends StatsOverviewWidget
                 ->color('gray'),
             Stat::make('تعمل', $cranesByStatus[CraneStatus::Working->value] ?? 0)
                 ->icon('heroicon-o-check-circle')
-                ->color('success'),
+                ->color(CraneStatus::Working->getColor()),
             Stat::make('تحت الصيانة', $cranesByStatus[CraneStatus::UnderMaintenance->value] ?? 0)
                 ->icon('heroicon-o-wrench-screwdriver')
-                ->color('warning'),
+                ->color(CraneStatus::UnderMaintenance->getColor()),
             Stat::make('متوقفة', $cranesByStatus[CraneStatus::Stopped->value] ?? 0)
                 ->icon('heroicon-o-pause-circle')
-                ->color('gray'),
+                ->color(CraneStatus::Stopped->getColor()),
             Stat::make('صيانة متأخرة', $late)
                 ->description('تحتاج صيانة فوراً')
                 ->icon('heroicon-o-exclamation-triangle')

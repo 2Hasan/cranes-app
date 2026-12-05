@@ -7,6 +7,7 @@ use App\Filament\Resources\Cranes\Pages\ListCranes;
 use App\Filament\Resources\Cranes\Pages\ViewCrane;
 use App\Filament\Resources\Cranes\RelationManagers\FaultsRelationManager;
 use App\Filament\Resources\Cranes\RelationManagers\MaintenanceRecordsRelationManager;
+use App\Filament\Resources\Cranes\RelationManagers\ServicePlansRelationManager;
 use App\Filament\Resources\Cranes\Schemas\CraneForm;
 use App\Filament\Resources\Cranes\Tables\CranesTable;
 use App\Models\Crane;
@@ -44,6 +45,7 @@ class CraneResource extends Resource
         return [
             MaintenanceRecordsRelationManager::class,
             FaultsRelationManager::class,
+            ServicePlansRelationManager::class,
         ];
     }
 

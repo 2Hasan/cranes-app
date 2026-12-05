@@ -26,7 +26,7 @@ class MaintenanceAlerts
         $notified = 0;
 
         $this->activeUsersWhoCanViewCranes()->each(function (User $user) use (&$notified): void {
-            $cranes = Crane::query()->visibleTo($user)->get();
+            $cranes = Crane::query()->visibleTo($user)->with('servicePlans.serviceRecords')->get();
 
             $lateServices = 0;
             $soonServices = 0;

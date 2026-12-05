@@ -48,7 +48,15 @@ class MaintenanceRecordsRelationManager extends RelationManager
                 ->label('نتيجة الإصلاح')
                 ->options(RepairResult::class)
                 ->required()
-                ->visible(fn (Get $get): bool => $get('type') === MaintenanceType::Repair->value),
+                ->visible(fn (Get $get): bool => $get('type') === MaintenanceType::Repair->value)
+                // A hidden field is still saved by default; only a repair keeps its result.
+                ->dehydrated(fn (Get $get): bool => $get('type') === MaintenanceType::Repair->value),
+            Select::make('service_plan_id')
+                ->label('أي سيرفس تم؟')
+                ->options(fn (): array => $this->getOwnerRecord()->servicePlans()->pluck('name', 'id')->all())
+                ->placeholder('بدون ربط بسيرفس')
+                ->visible(fn (Get $get): bool => $get('type') === MaintenanceType::Periodic->value)
+                ->dehydrated(fn (Get $get): bool => $get('type') === MaintenanceType::Periodic->value),
             DatePicker::make('performed_on')
                 ->label('التاريخ')
                 ->default(now())
@@ -88,11 +96,17 @@ class MaintenanceRecordsRelationManager extends RelationManager
                             ->placeholder('—')
                             ->size('sm')
                             ->color('gray'),
+                        TextColumn::make('servicePlan.name')
+                            ->label('السيرفس')
+                            ->placeholder('—')
+                            ->size('sm')
+                            ->color('gray'),
                     ]),
                     Stack::make([
                         TextColumn::make('km')
                             ->label('العداد (كم)')
-                            ->numeric()
+                            // Latin digits, the same as the crane cards and reports.
+                            ->formatStateUsing(fn (?int $state): ?string => $state === null ? null : number_format($state))
                             ->placeholder('—')
                             ->weight('bold')
                             ->alignEnd(),
@@ -120,20 +134,14 @@ class MaintenanceRecordsRelationManager extends RelationManager
                     ->modalSubmitActionLabel('حفظ')
                     ->visible(fn (): bool => auth()->user()?->can('maintenance.create') ?? false)
                     ->mutateDataUsing(fn (array $data): array => $data + ['created_by' => auth()->id()])
-                    ->after(function (MaintenanceRecord $record): void {
-                        $crane = $this->getOwnerRecord();
-
-                        // A maintenance record can also carry a newer odometer reading.
-                        if ($record->km !== null && $record->km > $crane->current_km) {
-                            app(KmRecorder::class)->record($crane, $record->km, auth()->user());
-                        }
-                    }),
+                    ->after(fn (MaintenanceRecord $record) => $this->raiseOdometerIfNewer($record)),
             ])
             ->recordActions([
                 EditAction::make()
                     ->modalHeading('تعديل السجل')
                     ->modalSubmitActionLabel('حفظ')
-                    ->visible(fn (): bool => auth()->user()?->can('maintenance.create') ?? false),
+                    ->visible(fn (): bool => auth()->user()?->can('maintenance.create') ?? false)
+                    ->after(fn (MaintenanceRecord $record) => $this->raiseOdometerIfNewer($record)),
                 DeleteAction::make()
                     ->label('حذف')
                     ->modalHeading('حذف السجل')
@@ -141,5 +149,17 @@ class MaintenanceRecordsRelationManager extends RelationManager
                     ->successNotificationTitle('تم حذف السجل')
                     ->visible(fn (): bool => auth()->user()?->can('maintenance.create') ?? false),
             ]);
+    }
+
+    /**
+     * A maintenance record can carry a newer odometer reading than the crane has so far.
+     */
+    private function raiseOdometerIfNewer(MaintenanceRecord $record): void
+    {
+        $crane = $this->getOwnerRecord();
+
+        if ($record->km !== null && $record->km > $crane->current_km) {
+            app(KmRecorder::class)->record($crane, $record->km, auth()->user());
+        }
     }
 }

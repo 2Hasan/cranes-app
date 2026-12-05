@@ -62,16 +62,8 @@
         </tr>
         <tr>
             <th class="label">العداد الحالي</th><td class="value">{{ number_format($crane->current_km) }} كم</td>
-            <th class="label">دورة الصيانة</th>
-            <td class="value">
-                @php
-                    $cycle = array_filter([
-                        $crane->service_interval_days ? 'كل '.$crane->service_interval_days.' يوم' : null,
-                        $crane->service_interval_km ? 'كل '.number_format($crane->service_interval_km).' كم' : null,
-                    ]);
-                @endphp
-                {{ $cycle ? implode(' / ', $cycle) : '—' }}
-            </td>
+            <th class="label">خطط الصيانة</th>
+            <td class="value">{{ collect($schedule['plans'])->pluck('name')->implode('، ') ?: '—' }}</td>
         </tr>
     </table>
 
@@ -80,35 +72,38 @@
         <div class="notes">{{ $crane->notes }}</div>
     @endif
 
-    <h2>حالة الصيانة القادمة</h2>
-    <table>
-        <tr>
-            <th class="label">حسب التاريخ</th>
-            <td class="value {{ $schedule['date_state'] }}">{{ $stateLabel($schedule['date_state']) }}</td>
-            <th class="label">الموعد</th>
-            <td class="value">
-                {{ $schedule['next_date'] ?? '—' }}
-                @if ($schedule['days_left'] !== null)
-                    ({{ $schedule['days_left'] < 0 ? 'متأخرة '.abs($schedule['days_left']).' يوم' : 'باقي '.$schedule['days_left'].' يوم' }})
-                @endif
-            </td>
-        </tr>
-        <tr>
-            <th class="label">حسب الكيلومتر</th>
-            <td class="value {{ $schedule['km_state'] }}">{{ $stateLabel($schedule['km_state']) }}</td>
-            <th class="label">الموعد</th>
-            <td class="value">
-                {{ $schedule['next_km'] !== null ? number_format($schedule['next_km']).' كم' : '—' }}
-                @if ($schedule['km_left'] !== null)
-                    ({{ $schedule['km_left'] < 0 ? 'تجاوزت '.number_format(abs($schedule['km_left'])).' كم' : 'باقي '.number_format($schedule['km_left']).' كم' }})
-                @endif
-            </td>
-        </tr>
-        <tr>
-            <th class="label">الأعطال المفتوحة</th>
-            <td class="value {{ $openFaults > 0 ? 'open' : 'none' }}" colspan="3">{{ $openFaults }}</td>
-        </tr>
-    </table>
+    <h2>خطط الصيانة وحالتها</h2>
+    @if (empty($schedule['plans']))
+        <p class="empty">لم تُضف خطط صيانة لهذه الرافعة.</p>
+    @else
+        <table>
+            <thead>
+                <tr>
+                    <th style="width: 22%">السيرفس</th>
+                    <th style="width: 18%">الدورة</th>
+                    <th style="width: 14%">آخر مرة</th>
+                    <th style="width: 20%">الموعد القادم</th>
+                    <th>الوضع</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach ($schedule['plans'] as $plan)
+                    <tr>
+                        <td>{{ $plan['name'] }}</td>
+                        <td>{{ app(\App\Services\ServiceSchedule::class)->intervalText($plan['interval_days'], $plan['interval_km']) }}</td>
+                        <td dir="ltr">{{ $plan['last_date'] ?? '—' }}{{ $plan['last_km'] !== null ? ' · '.number_format($plan['last_km']).' كم' : '' }}</td>
+                        <td dir="ltr">
+                            {{ $plan['next_date'] ?? '—' }}{{ $plan['next_km'] !== null ? ' · '.number_format($plan['next_km']).' كم' : '' }}
+                            <br><span class="small">{{ app(\App\Services\ServiceSchedule::class)->summary($plan) }}</span>
+                        </td>
+                        <td class="{{ $plan['state'] }}">{{ $stateLabel($plan['state']) }}</td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+    @endif
+
+    <p class="muted">الأعطال المفتوحة: <strong class="{{ $openFaults > 0 ? 'open' : 'none' }}">{{ $openFaults }}</strong></p>
 
     <h2>سجل الصيانة</h2>
     @if ($crane->maintenanceRecords->isEmpty())
@@ -174,7 +169,7 @@
                                     — <strong>الإصلاح:</strong> {{ $fault->repair_note }}
                                 @endif
                                 @if ($fault->maintenanceRecord)
-                                    — <strong>الإصلاح:</strong> {{ $fault->maintenanceRecord->type->getLabel() }} بتاريخ {{ $fault->maintenanceRecord->performed_on->format('Y-m-d') }}: {{ $fault->maintenanceRecord->description }}
+                                    — <strong>سجل الصيانة المرتبط:</strong> {{ $fault->maintenanceRecord->type->getLabel() }} بتاريخ {{ $fault->maintenanceRecord->performed_on->format('Y-m-d') }}: {{ $fault->maintenanceRecord->description }}
                                 @endif
                             @else
                                 <strong>لم يُغلق بعد.</strong>

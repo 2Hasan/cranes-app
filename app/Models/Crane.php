@@ -29,10 +29,6 @@ class Crane extends Model
         'site_id',
         'status',
         'current_km',
-        'service_interval_days',
-        'service_interval_km',
-        'last_service_date',
-        'last_service_km',
         'notes',
     ];
 
@@ -56,10 +52,6 @@ class Crane extends Model
             'status' => CraneStatus::class,
             'capacity_ton' => 'decimal:2',
             'current_km' => 'integer',
-            'service_interval_days' => 'integer',
-            'service_interval_km' => 'integer',
-            'last_service_date' => 'date',
-            'last_service_km' => 'integer',
             'version' => 'integer',
         ];
     }
@@ -80,6 +72,12 @@ class Crane extends Model
     public function maintenanceRecords(): HasMany
     {
         return $this->hasMany(MaintenanceRecord::class);
+    }
+
+    /** @return HasMany<ServicePlan, $this> */
+    public function servicePlans(): HasMany
+    {
+        return $this->hasMany(ServicePlan::class)->orderBy('id');
     }
 
     /** @return HasMany<Fault, $this> */

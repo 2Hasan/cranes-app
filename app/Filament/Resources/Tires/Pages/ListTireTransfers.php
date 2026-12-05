@@ -8,11 +8,14 @@ use App\Filament\Resources\TireOwnerReturns\TireOwnerReturnResource;
 use App\Filament\Resources\TireReturns\TireReturnResource;
 use App\Filament\Resources\Tires\TireTransferResource;
 use App\Filament\Widgets\TireBalanceOverview;
+use App\Models\Site;
+use App\Models\TireOwner;
 use App\Services\TireStock;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\DateTimePicker;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
@@ -237,19 +240,35 @@ class ListTireTransfers extends ListRecords
         }
     }
 
-    public static function siteNameField(string $name, string $label): TextInput
+    public static function siteNameField(string $name, string $label): Select
     {
-        return TextInput::make($name)
+        return Select::make($name)
             ->label($label)
-            ->maxLength(255)
+            ->options(fn (): array => Site::query()->orderBy('name')->pluck('name', 'name')->all())
+            ->searchable()
+            ->createOptionForm([
+                TextInput::make('name')
+                    ->label('اسم الموقع')
+                    ->maxLength(255)
+                    ->required(),
+            ])
+            ->createOptionUsing(fn (array $data): string => Site::query()->firstOrCreate(['name' => trim($data['name'])])->name)
             ->required();
     }
 
-    public static function ownerNameField(): TextInput
+    public static function ownerNameField(): Select
     {
-        return TextInput::make('owner_name')
+        return Select::make('owner_name')
             ->label('المالك')
-            ->maxLength(120)
+            ->options(fn (): array => TireOwner::query()->orderBy('name')->pluck('name', 'name')->all())
+            ->searchable()
+            ->createOptionForm([
+                TextInput::make('name')
+                    ->label('اسم المالك')
+                    ->maxLength(120)
+                    ->required(),
+            ])
+            ->createOptionUsing(fn (array $data): string => TireOwner::query()->firstOrCreate(['name' => trim($data['name'])])->name)
             ->required();
     }
 }

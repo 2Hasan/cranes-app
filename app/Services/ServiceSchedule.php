@@ -2,8 +2,9 @@
 
 namespace App\Services;
 
-use App\Enums\MaintenanceType;
 use App\Models\Crane;
+use App\Models\ServicePlan;
+use DateTimeInterface;
 use Illuminate\Support\Carbon;
 
 class ServiceSchedule
@@ -21,25 +22,45 @@ class ServiceSchedule
     private const SOON_KM_RATIO = 0.1;
 
     /**
-     * Works out the next service due by date and/or by kilometres.
-     * The latest periodic service stores the next due date and meter it was given; without
-     * those, the due date and meter come from the crane's service cycle.
+     * Status of every service plan of a crane, plus the most urgent plan.
+     * The crane's state is the worst state of its plans.
      *
-     * @return array{state: string, date_state: string, km_state: string, next_date: ?string, days_left: ?int, next_km: ?int, km_left: ?int, date_progress: ?float, km_progress: ?float}
+     * @return array{state: string, plans: list<array<string, mixed>>, urgent: ?array<string, mixed>}
      */
     public function for(Crane $crane): array
     {
-        $lastPeriodic = $crane->maintenanceRecords()
-            ->where('type', MaintenanceType::Periodic)
-            ->orderByDesc('performed_on')
-            ->orderByDesc('id')
-            ->first();
+        $crane->loadMissing('servicePlans.serviceRecords');
 
-        $lastDate = $lastPeriodic?->performed_on ?? $crane->last_service_date;
-        $lastKm = $lastPeriodic?->km ?? $crane->last_service_km;
+        $plans = $crane->servicePlans
+            ->map(fn (ServicePlan $plan): array => $this->forPlan($plan, $crane))
+            ->values()
+            ->all();
 
-        $nextDate = $this->nextDate($lastPeriodic?->next_service_date, $lastDate, $crane);
-        $nextKm = $this->nextKm($lastPeriodic?->next_service_km, $lastKm, $crane);
+        $urgent = $this->mostUrgent($plans);
+
+        return [
+            'state' => $urgent['state'] ?? self::STATE_NONE,
+            'plans' => $plans,
+            'urgent' => $urgent,
+        ];
+    }
+
+    /**
+     * Works out the next service due by date and/or by kilometres for one plan.
+     * The latest periodic service of the plan stores the next due date and meter it was given;
+     * without those, they come from the plan's interval.
+     *
+     * @return array<string, mixed>
+     */
+    public function forPlan(ServicePlan $plan, Crane $crane): array
+    {
+        $lastService = $plan->serviceRecords->first();
+
+        $lastDate = $lastService?->performed_on ?? $plan->last_service_date;
+        $lastKm = $lastService?->km ?? $plan->last_service_km;
+
+        $nextDate = $this->nextDate($lastService?->next_service_date, $lastDate, $plan);
+        $nextKm = $this->nextKm($lastService?->next_service_km, $lastKm, $plan);
 
         $dateState = self::STATE_NONE;
         $daysLeft = null;
@@ -54,10 +75,10 @@ class ServiceSchedule
                 default => self::STATE_OK,
             };
 
-            if ($crane->service_interval_days) {
+            if ($plan->interval_days) {
                 // The cycle started one interval before the due date; progress is how far today is into it.
-                $cycleStart = $nextDate->copy()->subDays($crane->service_interval_days);
-                $dateProgress = $this->progress((int) $cycleStart->diffInDays($today, false), $crane->service_interval_days);
+                $cycleStart = $nextDate->copy()->subDays($plan->interval_days);
+                $dateProgress = $this->progress((int) $cycleStart->diffInDays($today, false), $plan->interval_days);
             }
         }
 
@@ -69,17 +90,23 @@ class ServiceSchedule
             $kmLeft = $nextKm - $crane->current_km;
             $kmState = match (true) {
                 $kmLeft < 0 => self::STATE_LATE,
-                $kmLeft <= ($crane->service_interval_km ?? $nextKm) * self::SOON_KM_RATIO => self::STATE_SOON,
+                $kmLeft <= ($plan->interval_km ?? $nextKm) * self::SOON_KM_RATIO => self::STATE_SOON,
                 default => self::STATE_OK,
             };
 
-            if ($crane->service_interval_km) {
+            if ($plan->interval_km) {
                 // The cycle started one interval before the due meter.
-                $kmProgress = $this->progress($crane->current_km - ($nextKm - $crane->service_interval_km), $crane->service_interval_km);
+                $kmProgress = $this->progress($crane->current_km - ($nextKm - $plan->interval_km), $plan->interval_km);
             }
         }
 
         return [
+            'id' => $plan->getKey(),
+            'name' => $plan->name,
+            'interval_days' => $plan->interval_days,
+            'interval_km' => $plan->interval_km,
+            'last_date' => $lastDate?->toDateString(),
+            'last_km' => $lastKm,
             'state' => $this->worst($dateState, $kmState),
             'date_state' => $dateState,
             'km_state' => $kmState,
@@ -93,7 +120,7 @@ class ServiceSchedule
     }
 
     /**
-     * Human text for the crane card, e.g. "بعد 3 أيام · تجاوزت 1,082 كم".
+     * Human text for a plan's status, e.g. "بعد 3 أيام · تجاوزت 1,082 كم".
      *
      * @param  array{days_left: ?int, km_left: ?int}  $schedule
      */
@@ -120,27 +147,57 @@ class ServiceSchedule
         return $parts !== [] ? implode(' · ', $parts) : 'لم تُحدد دورة الصيانة';
     }
 
-    private function nextDate(?string $storedDate, ?string $lastDate, Crane $crane): ?Carbon
+    /**
+     * The cycle of a service, e.g. "كل 90 يوم · كل 5,000 كم". Used for templates and plans.
+     */
+    public function intervalText(?int $days, ?int $km): string
+    {
+        $parts = array_filter([
+            $days ? 'كل '.$days.' يوم' : null,
+            $km ? 'كل '.number_format($km).' كم' : null,
+        ]);
+
+        return $parts !== [] ? implode(' / ', $parts) : 'بدون دورة';
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $plans
+     * @return ?array<string, mixed>
+     */
+    private function mostUrgent(array $plans): ?array
+    {
+        $urgent = null;
+
+        foreach ($plans as $plan) {
+            if ($urgent === null || $this->rank($plan['state']) > $this->rank($urgent['state'])) {
+                $urgent = $plan;
+            }
+        }
+
+        return $urgent;
+    }
+
+    private function nextDate(?DateTimeInterface $storedDate, ?DateTimeInterface $lastDate, ServicePlan $plan): ?Carbon
     {
         if ($storedDate !== null) {
             return Carbon::parse($storedDate)->startOfDay();
         }
 
-        if ($lastDate !== null && $crane->service_interval_days) {
-            return Carbon::parse($lastDate)->addDays($crane->service_interval_days)->startOfDay();
+        if ($lastDate !== null && $plan->interval_days) {
+            return Carbon::parse($lastDate)->addDays($plan->interval_days)->startOfDay();
         }
 
         return null;
     }
 
-    private function nextKm(?int $storedKm, ?int $lastKm, Crane $crane): ?int
+    private function nextKm(?int $storedKm, ?int $lastKm, ServicePlan $plan): ?int
     {
         if ($storedKm !== null) {
             return $storedKm;
         }
 
-        if ($lastKm !== null && $crane->service_interval_km) {
-            return $lastKm + $crane->service_interval_km;
+        if ($lastKm !== null && $plan->interval_km) {
+            return $lastKm + $plan->interval_km;
         }
 
         return null;
@@ -168,8 +225,11 @@ class ServiceSchedule
 
     private function worst(string $first, string $second): string
     {
-        $rank = [self::STATE_NONE => 0, self::STATE_OK => 1, self::STATE_SOON => 2, self::STATE_LATE => 3];
+        return $this->rank($first) >= $this->rank($second) ? $first : $second;
+    }
 
-        return $rank[$first] >= $rank[$second] ? $first : $second;
+    private function rank(string $state): int
+    {
+        return [self::STATE_NONE => 0, self::STATE_OK => 1, self::STATE_SOON => 2, self::STATE_LATE => 3][$state];
     }
 }

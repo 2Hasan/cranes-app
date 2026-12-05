@@ -20,10 +20,13 @@ class InvitationLink
     }
 
     /**
-     * Browser script that copies the link to the clipboard.
+     * Browser script that tries to copy the link to the clipboard. It can fail (for example on a
+     * page that is not served over HTTPS), so the link is always shown in the notification too.
      */
     public function copyScript(string $link): string
     {
-        return 'navigator.clipboard.writeText('.json_encode($link).');';
+        $encodedLink = json_encode($link);
+
+        return "(async () => { try { await navigator.clipboard.writeText({$encodedLink}); } catch (error) {} })();";
     }
 }

@@ -62,10 +62,26 @@
                 }
 
                 button.addEventListener('click', async () => {
-                    const permission = await Notification.requestPermission();
+                    button.disabled = true;
 
-                    if (permission === 'granted' && await subscribe()) {
-                        setup.hidden = true;
+                    try {
+                        const permission = await Notification.requestPermission();
+
+                        if (permission !== 'granted') {
+                            button.textContent = 'الإشعارات مرفوضة من المتصفح';
+                            return;
+                        }
+
+                        if (await subscribe()) {
+                            setup.hidden = true;
+                            return;
+                        }
+
+                        throw new Error('subscription failed');
+                    } catch (error) {
+                        button.textContent = 'تعذّر التفعيل، حاول مرة ثانية';
+                    } finally {
+                        button.disabled = false;
                     }
                 });
             })();

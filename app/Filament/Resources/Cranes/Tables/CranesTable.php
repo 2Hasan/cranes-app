@@ -7,6 +7,7 @@ use App\Enums\FaultStatus;
 use App\Filament\Resources\Cranes\CraneResource;
 use App\Filament\Resources\Cranes\RelationManagers\FaultsRelationManager;
 use App\Models\Crane;
+use App\Models\ServicePlan;
 use App\Models\Site;
 use App\Services\CraneAttention;
 use App\Services\KmRecorder;
@@ -15,9 +16,11 @@ use App\Services\ServiceSchedule;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Support\Exceptions\Halt;
 use Filament\Tables\Columns\Layout\Split;
 use Filament\Tables\Columns\Layout\Stack;
@@ -38,7 +41,8 @@ class CranesTable
             ->contentGrid(['md' => 2, 'xl' => 3])
             ->paginationPageOptions([12, 24, 48])
             ->modifyQueryUsing(function (Builder $query): Builder {
-                $query->withCount([
+                // Loads each crane's service plans once, for the service column and the ordering below.
+                $query->with('servicePlans.serviceRecords')->withCount([
                     'faults as open_faults_count' => fn (Builder $faults) => $faults
                         ->where('status', '!=', FaultStatus::Resolved->value),
                 ]);
@@ -183,30 +187,57 @@ class CranesTable
                     ->label('تسجيل سيرفس')
                     ->icon('heroicon-o-wrench')
                     ->schema([
+                        Select::make('service_plan_id')
+                            ->label('أي سيرفس تم؟')
+                            ->options(fn (Crane $record): array => $record->servicePlans()->pluck('name', 'id')->all())
+                            ->required()
+                            ->live()
+                            ->afterStateUpdated(function (?int $state, Set $set): void {
+                                $plan = ServicePlan::query()->with('crane')->find($state);
+
+                                if ($plan === null || $plan->crane === null) {
+                                    return;
+                                }
+
+                                $suggested = app(ServiceRecorder::class)->suggestedNext($plan, $plan->crane->current_km);
+
+                                $set('next_service_date', $suggested['next_service_date']);
+                                $set('next_service_km', $suggested['next_service_km']);
+                            }),
                         DatePicker::make('next_service_date')
                             ->label('موعد الصيانة القادمة (التاريخ)')
                             // The browser's own date input re-renders while typing and reverts; this picker does not.
-                            ->native(false)
-                            ->required(),
+                            ->native(false),
                         TextInput::make('next_service_km')
                             ->label('موعد الصيانة القادمة (العداد كم)')
-                            ->helperText('إذا وصل عداد الرافعة لهذا الرقم تحتاج صيانة، حتى لو ما وصل التاريخ.')
+                            ->helperText('إذا وصل عداد الرافعة لهذا الرقم تحتاج صيانة، حتى لو ما وصل التاريخ. حدد التاريخ أو العداد أو الاثنين.')
                             ->numeric()
-                            ->minValue(0)
-                            ->required(),
+                            ->minValue(0),
+                        TextInput::make('technician_name')
+                            ->label('الفني')
+                            ->maxLength(120),
                     ])
-                    // fillForm replaces the whole form state, so every default is set here.
-                    ->fillForm(fn (Crane $record): array => [
-                        'next_service_date' => now()->addDays($record->service_interval_days ?? 0)->toDateString(),
-                        'next_service_km' => $record->current_km + ($record->service_interval_km ?? 0),
-                    ])
+                    // fillForm replaces the whole form state, so the suggested values are set here.
+                    ->fillForm(function (Crane $record): array {
+                        $urgentPlanId = app(ServiceSchedule::class)->for($record)['urgent']['id'] ?? null;
+                        $plan = $urgentPlanId === null ? null : ServicePlan::query()->find($urgentPlanId);
+
+                        if ($plan === null) {
+                            return [];
+                        }
+
+                        return ['service_plan_id' => $plan->getKey()]
+                            + app(ServiceRecorder::class)->suggestedNext($plan, $record->current_km);
+                    })
                     ->action(function (Crane $record, array $data): void {
                         try {
                             app(ServiceRecorder::class)->record(
                                 $record,
-                                Carbon::parse($data['next_service_date']),
-                                (int) $data['next_service_km'],
+                                $record->servicePlans()->findOrFail($data['service_plan_id']),
+                                filled($data['next_service_date'] ?? null) ? Carbon::parse($data['next_service_date']) : null,
+                                filled($data['next_service_km'] ?? null) ? (int) $data['next_service_km'] : null,
                                 auth()->user(),
+                                $data['technician_name'] ?? null,
                             );
                         } catch (ValidationException $exception) {
                             Notification::make()
@@ -220,7 +251,8 @@ class CranesTable
                         }
                     })
                     ->successNotificationTitle('تم تسجيل السيرفس')
-                    ->visible(fn (): bool => auth()->user()?->can('maintenance.create') ?? false),
+                    ->visible(fn (Crane $record): bool => (auth()->user()?->can('maintenance.create') ?? false)
+                        && $record->servicePlans()->exists()),
                 ActionGroup::make([
                     Action::make('correctKm')
                         ->label('تصحيح آخر قراءة')

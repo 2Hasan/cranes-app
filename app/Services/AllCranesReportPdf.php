@@ -23,7 +23,7 @@ class AllCranesReportPdf
      */
     public function render(User $user): string
     {
-        $cranes = Crane::query()->visibleTo($user)->with(['site', 'faults' => fn ($query) => $query
+        $cranes = Crane::query()->visibleTo($user)->with(['site', 'servicePlans.serviceRecords', 'faults' => fn ($query) => $query
             ->whereIn('status', [FaultStatus::Open, FaultStatus::InProgress])
             ->orderByDesc('reported_at')])
             ->get()

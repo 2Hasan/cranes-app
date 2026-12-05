@@ -3,7 +3,6 @@
 namespace App\Filament\Resources\Cranes\Schemas;
 
 use App\Enums\CraneStatus;
-use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -73,26 +72,6 @@ class CraneForm
                         ->numeric()
                         ->minValue(1950)
                         ->maxValue(now()->year + 1),
-                ]),
-            Section::make('دورة الصيانة')
-                ->description('تُستخدم لحساب موعد الصيانة القادم وتنبيه الفريق قبل موعدها.')
-                ->icon('heroicon-o-wrench-screwdriver')
-                ->columns(['default' => 1, 'md' => 2])
-                ->components([
-                    TextInput::make('service_interval_days')
-                        ->label('الدورة بالأيام')
-                        ->numeric()
-                        ->minValue(1),
-                    TextInput::make('service_interval_km')
-                        ->label('الدورة بالكيلومتر')
-                        ->numeric()
-                        ->minValue(1),
-                    DatePicker::make('last_service_date')
-                        ->label('تاريخ آخر صيانة دورية (للبداية فقط)'),
-                    TextInput::make('last_service_km')
-                        ->label('عداد آخر صيانة (للبداية فقط)')
-                        ->numeric()
-                        ->minValue(0),
                 ]),
             Section::make('ملاحظات')
                 ->icon('heroicon-o-document-text')

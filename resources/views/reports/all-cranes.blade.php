@@ -85,59 +85,41 @@
             <tr>
                 <th>الرافعة</th>
                 <th>الموقع</th>
-                <th>العطل</th>
-                <th>الخطورة</th>
-                <th>الحالة</th>
-                <th>تاريخ البلاغ</th>
-            </tr>
-            @foreach ($faults as $row)
-                <tr>
-                    <td>{{ $row['crane']->code }}</td>
-                    <td>{{ $row['crane']->site?->name ?? '—' }}</td>
-                    <td>{{ $row['fault']->title }}</td>
-                    <td>{{ $row['fault']->severity->getLabel() }}</td>
-                    <td class="open">{{ $row['fault']->status->getLabel() }}</td>
-                    <td dir="ltr">{{ $row['fault']->reported_at->format('Y-m-d H:i') }}</td>
-                </tr>
-            @endforeach
-        </table>
-    @endif
-
-    <h2>الصيانة القادمة لكل رافعة</h2>
-    @if ($cranes->isEmpty())
-        <div class="empty">لا توجد رافعات.</div>
-    @else
-        <table>
-            <tr>
-                <th>الرافعة</th>
-                <th>الموقع</th>
                 <th>الحالة</th>
                 <th>العداد الحالي (كم)</th>
-                <th>موعد الصيانة القادم</th>
-                <th>الصيانة القادمة بالكيلومتر</th>
+                <th>السيرفس الأقرب</th>
+                <th>موعد بالتاريخ</th>
+                <th>موعد بالكيلومتر</th>
                 <th>الوضع</th>
             </tr>
             @foreach ($cranes as $row)
                 @php($crane = $row['crane'])
-                @php($schedule = $row['schedule'])
+                @php($urgent = $row['schedule']['urgent'])
+                @php($planCount = count($row['schedule']['plans']))
                 <tr>
                     <td>{{ $crane->code }}<br><span class="small">{{ $crane->name ?: $crane->type }}</span></td>
                     <td>{{ $crane->site?->name ?? '—' }}</td>
                     <td>{{ $statusLabels[$crane->status->value] ?? '—' }}</td>
                     <td dir="ltr">{{ number_format($crane->current_km) }}</td>
-                    <td dir="ltr">
-                        {{ $schedule['next_date'] ?? '—' }}
-                        @if ($schedule['days_left'] !== null)
-                            <br><span class="small">{{ $schedule['days_left'] < 0 ? 'متأخرة '.abs($schedule['days_left']).' يوم' : 'بعد '.$schedule['days_left'].' يوم' }}</span>
+                    <td>
+                        {{ $urgent['name'] ?? 'لا توجد خطط' }}
+                        @if ($planCount > 1)
+                            <br><span class="small">+{{ $planCount - 1 }} خطط أخرى</span>
                         @endif
                     </td>
                     <td dir="ltr">
-                        {{ $schedule['next_km'] !== null ? number_format($schedule['next_km']) : '—' }}
-                        @if ($schedule['km_left'] !== null)
-                            <br><span class="small">{{ $schedule['km_left'] < 0 ? 'تجاوزت '.number_format(-$schedule['km_left']) : 'بعد '.number_format($schedule['km_left']) }} كم</span>
+                        {{ $urgent['next_date'] ?? '—' }}
+                        @if (isset($urgent['days_left']))
+                            <br><span class="small">{{ $urgent['days_left'] < 0 ? 'متأخرة '.abs($urgent['days_left']).' يوم' : 'بعد '.$urgent['days_left'].' يوم' }}</span>
                         @endif
                     </td>
-                    <td class="{{ $serviceClass($schedule['state']) }}">{{ $serviceLabel($schedule['state']) }}</td>
+                    <td dir="ltr">
+                        {{ isset($urgent['next_km']) ? number_format($urgent['next_km']) : '—' }}
+                        @if (isset($urgent['km_left']))
+                            <br><span class="small">{{ $urgent['km_left'] < 0 ? 'تجاوزت '.number_format(-$urgent['km_left']) : 'بعد '.number_format($urgent['km_left']) }} كم</span>
+                        @endif
+                    </td>
+                    <td class="{{ $serviceClass($row['schedule']['state']) }}">{{ $serviceLabel($row['schedule']['state']) }}</td>
                 </tr>
             @endforeach
         </table>

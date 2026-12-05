@@ -85,7 +85,8 @@ class RoleResource extends Resource
                     ->visible(fn (Role $record): bool => ! in_array($record->name, self::SYSTEM_ROLES, true))
                     ->requiresConfirmation()
                     ->modalDescription('سيتم حذف الدور، والمستخدمون عليه يحتاجون دوراً آخر.')
-                    ->action(fn (Role $record) => $record->delete()),
+                    ->action(fn (Role $record) => $record->delete())
+                    ->successNotificationTitle('تم حذف الدور'),
             ])
             ->headerActions([
                 CreateAction::make()
@@ -108,7 +109,11 @@ class RoleResource extends Resource
                 ->label('اسم الدور')
                 ->required()
                 ->maxLength(60)
-                ->unique(table: Role::class, column: 'name', ignoreRecord: true),
+                ->unique(table: Role::class, column: 'name', ignoreRecord: true)
+                ->disabled(fn (?Role $record): bool => $record !== null && in_array($record->name, self::SYSTEM_ROLES, true))
+                ->helperText(fn (?Role $record): ?string => $record !== null && in_array($record->name, self::SYSTEM_ROLES, true)
+                    ? 'أدوار النظام لا يتغير اسمها، لكن تقدر تعدل صلاحياتها.'
+                    : null),
             CheckboxList::make('permissions')
                 ->label('الصلاحيات')
                 ->options(fn (): array => collect(self::PERMISSION_LABELS)->all())

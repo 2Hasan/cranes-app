@@ -70,6 +70,24 @@ class ViewCrane extends ViewRecord
                     TextEntry::make('status')
                         ->label('الحالة')
                         ->badge(),
+                    TextEntry::make('current_km')
+                        ->label('العداد الحالي')
+                        // Latin digits, the same as the crane cards and reports.
+                        ->formatStateUsing(fn (?int $state): ?string => $state === null ? null : number_format($state).' كم'),
+                    TextEntry::make('capacity_ton')
+                        ->label('السعة')
+                        ->formatStateUsing(fn ($state): ?string => $state === null ? null : rtrim(rtrim((string) $state, '0'), '.').' طن')
+                        ->placeholder('—'),
+                    TextEntry::make('serial_number')
+                        ->label('الرقم التسلسلي')
+                        ->placeholder('—'),
+                    TextEntry::make('manufacture_year')
+                        ->label('سنة الصنع')
+                        ->placeholder('—'),
+                    TextEntry::make('notes')
+                        ->label('ملاحظات')
+                        ->placeholder('—')
+                        ->columnSpanFull(),
                 ]),
         ]);
     }
@@ -84,6 +102,8 @@ class ViewCrane extends ViewRecord
                 ->url(fn (): string => route('cranes.report', $this->getRecord()), shouldOpenInNewTab: true)
                 ->visible(fn (): bool => auth()->user()?->can('report.export') ?? false),
             DeleteAction::make()
+                ->modalDescription('ستُخفى الرافعة مع سجلات صيانتها وأعطالها، ولن تظهر في القائمة.')
+                ->successNotificationTitle('تم حذف الرافعة')
                 ->visible(fn (): bool => auth()->user()?->can('crane.manage') ?? false),
         ];
     }
