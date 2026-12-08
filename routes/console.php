@@ -3,6 +3,7 @@
 use App\Services\CallSigns;
 use App\Services\LeaveRequests;
 use App\Services\MaintenanceAlerts;
+use App\Services\TireReturnPoints;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -36,3 +37,11 @@ Artisan::command('leave:mark-taken', function (LeaveRequests $leaves) {
 })->purpose('Mark approved leaves whose last day has passed as taken');
 
 Schedule::command('leave:mark-taken')->dailyAt('00:30');
+
+Artisan::command('points:sync-tire-returns', function (TireReturnPoints $points) {
+    $processed = $points->syncAll();
+
+    $this->info("Checked {$processed} tire return(s). Missing points were added; existing ones were not doubled.");
+})->purpose('Safety net: makes sure every tire return has its points entry, once');
+
+Schedule::command('points:sync-tire-returns')->dailyAt('01:00');
