@@ -2,8 +2,10 @@
 
 namespace App\Filament\Resources\Rosters\RelationManagers;
 
+use App\Models\CallSign;
 use App\Models\RosterEntry;
 use App\Models\ShiftType;
+use App\Services\CallSigns;
 use App\Services\RosterEditor;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
@@ -34,6 +36,7 @@ class EntriesRelationManager extends RelationManager
                 TextColumn::make('shiftType.name')
                     ->label('النوبة')
                     ->placeholder(fn (RosterEntry $record): string => $record->off_label ?? 'راحة'),
+                TextColumn::make('callSign.code')->label('النداء')->placeholder('—'),
                 TextColumn::make('status')->label('الحالة')->badge(),
             ])
             ->recordActions([
@@ -66,6 +69,32 @@ class EntriesRelationManager extends RelationManager
                         }
 
                         Notification::make()->title('تم تحديث النوبة')->success()->send();
+                    }),
+                Action::make('changeSign')
+                    ->label('تغيير النداء')
+                    ->visible(fn (): bool => auth()->user()?->can('callsigns.manage') ?? false)
+                    ->schema([
+                        Select::make('call_sign_id')
+                            ->label('النداء')
+                            ->options(fn (): array => CallSign::query()->where('is_active', true)->orderBy('sort_order')->pluck('code', 'id')->all())
+                            ->required(),
+                        TextInput::make('reason')->label('سبب التغيير')->required()->maxLength(500),
+                    ])
+                    ->action(function (RosterEntry $record, array $data): void {
+                        try {
+                            app(CallSigns::class)->setManual(
+                                $record,
+                                CallSign::query()->findOrFail($data['call_sign_id']),
+                                auth()->user(),
+                                $data['reason'],
+                            );
+                        } catch (ValidationException $exception) {
+                            Notification::make()->title('لم يُحفظ النداء')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
+
+                            return;
+                        }
+
+                        Notification::make()->title('تم تغيير النداء')->success()->send();
                     }),
             ]);
     }

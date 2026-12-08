@@ -117,6 +117,8 @@ class RosterGenerator
                 RosterEntry::query()->insert($chunk);
             }
 
+            app(CallSigns::class)->plan($version);
+
             $this->audit->record(
                 action: 'roster.generate',
                 subject: $roster,

@@ -1,5 +1,7 @@
 <?php
 
+use App\Services\CallSigns;
+use App\Services\LeaveRequests;
 use App\Services\MaintenanceAlerts;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -17,3 +19,20 @@ Artisan::command('alerts:maintenance-digest', function (MaintenanceAlerts $alert
 
 // Runs every morning in the app's timezone (APP_TIMEZONE).
 Schedule::command('alerts:maintenance-digest')->dailyAt('07:00');
+
+Artisan::command('call-signs:commit', function (CallSigns $callSigns) {
+    $counted = $callSigns->commitWorked(now()->toImmutable());
+
+    $this->info("Committed {$counted} worked shift(s).");
+})->purpose('Use up the call signs of shifts that have ended');
+
+// A worked shift is counted once it ends, so checking every quarter hour is enough.
+Schedule::command('call-signs:commit')->everyFifteenMinutes();
+
+Artisan::command('leave:mark-taken', function (LeaveRequests $leaves) {
+    $changed = $leaves->markTakenDue(now()->toImmutable());
+
+    $this->info("{$changed} leave(s) marked as taken.");
+})->purpose('Mark approved leaves whose last day has passed as taken');
+
+Schedule::command('leave:mark-taken')->dailyAt('00:30');

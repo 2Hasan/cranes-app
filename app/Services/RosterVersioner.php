@@ -67,6 +67,8 @@ class RosterVersioner
                     ])->all());
                 });
 
+            app(CallSigns::class)->plan($draft);
+
             $this->audit->record(
                 action: 'roster.new_version',
                 subject: $draft,

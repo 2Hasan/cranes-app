@@ -4,9 +4,13 @@ namespace App\Filament\Resources\Employees\Tables;
 
 use App\Enums\EmployeeStatus;
 use App\Filament\Resources\Employees\Schemas\EmployeeForm;
+use App\Models\CallSign;
+use App\Models\CallSignUsage;
 use App\Models\Employee;
+use App\Models\EmployeeCallSignPin;
 use App\Models\PatternVersion;
 use App\Models\WorkGroup;
+use App\Services\CallSigns;
 use App\Services\PatternAssignments;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
@@ -14,6 +18,7 @@ use Filament\Actions\EditAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Tables\Columns\Layout\Split;
 use Filament\Tables\Columns\Layout\Stack;
@@ -119,6 +124,36 @@ class EmployeesTable
                         }
 
                         Notification::make()->title('تم تعيين النمط الخاص')->success()->send();
+                    }),
+                Action::make('callSignPin')
+                    ->label('تثبيت نداء')
+                    ->visible(fn (): bool => auth()->user()?->can('callsigns.manage') ?? false)
+                    ->schema([
+                        Select::make('call_sign_id')
+                            ->label('النداء')
+                            ->options(fn (): array => CallSign::query()->where('is_active', true)->orderBy('sort_order')->pluck('code', 'id')->all())
+                            ->required(),
+                        Toggle::make('enabled')->label('التثبيت مفعّل')->default(true),
+                    ])
+                    ->action(function (Employee $record, array $data): void {
+                        EmployeeCallSignPin::query()->updateOrCreate(
+                            ['employee_id' => $record->getKey()],
+                            ['call_sign_id' => $data['call_sign_id'], 'enabled' => (bool) $data['enabled']],
+                        );
+
+                        Notification::make()->title('تم حفظ تثبيت النداء')->success()->send();
+                    }),
+                Action::make('callSignHistory')
+                    ->label('سجل النداءات')
+                    ->visible(fn (): bool => auth()->user()?->can('callsigns.manage') ?? false)
+                    ->action(function (Employee $record): void {
+                        $rows = app(CallSigns::class)->history($record->getKey())->take(20);
+
+                        $body = $rows->isEmpty()
+                            ? 'لا يوجد سجل نداءات معتمد لهذا الموظف.'
+                            : $rows->map(fn (CallSignUsage $usage): string => $usage->work_date->format('Y-m-d').' — '.($usage->callSign?->code ?? '—'))->implode("\n");
+
+                        Notification::make()->title('سجل النداءات (آخر 20)')->body($body)->persistent()->send();
                     }),
             ])
             ->emptyStateHeading('لا يوجد موظفو نوبات')

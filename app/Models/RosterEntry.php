@@ -6,6 +6,7 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class RosterEntry extends Model
 {
@@ -31,6 +32,7 @@ class RosterEntry extends Model
         'employee_id',
         'work_date',
         'shift_type_id',
+        'call_sign_id',
         'off_label',
         'status',
         'source',
@@ -64,6 +66,18 @@ class RosterEntry extends Model
     public function shiftType(): BelongsTo
     {
         return $this->belongsTo(ShiftType::class);
+    }
+
+    /** @return BelongsTo<CallSign, $this> */
+    public function callSign(): BelongsTo
+    {
+        return $this->belongsTo(CallSign::class);
+    }
+
+    /** @return HasOne<CallSignUsage, $this> */
+    public function usage(): HasOne
+    {
+        return $this->hasOne(CallSignUsage::class, 'roster_entry_id');
     }
 
     public function isWorking(): bool

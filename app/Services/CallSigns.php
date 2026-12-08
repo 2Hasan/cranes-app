@@ -1,0 +1,241 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\CallSign;
+use App\Models\CallSignSequence;
+use App\Models\CallSignUsage;
+use App\Models\EmployeeCallSignPin;
+use App\Models\RosterEntry;
+use App\Models\RosterVersion;
+use App\Models\User;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Call-sign rotation. Planned signs go on the draft entries; a sign is only used up (committed) once the
+ * shift has been worked. A worked shift is recognised by employee, date and group, so a new draft version
+ * (with new entry rows) never counts or plans it again.
+ */
+class CallSigns
+{
+    public function __construct(
+        private WorkforceSettings $settings,
+        private AuditLogger $audit,
+    ) {}
+
+    /**
+     * Plans the signs of a draft version. Worked shifts keep the sign they used and the rotation continues
+     * after them. Entries that are not working (off, leave) get no sign.
+     */
+    public function plan(RosterVersion $version): void
+    {
+        if ($version->isApproved()) {
+            return;
+        }
+
+        $version->loadMissing('roster');
+        $groupId = $version->roster->work_group_id;
+
+        $sequence = CallSignSequence::query()->where('work_group_id', $groupId)->with('items')->first();
+        $ids = $sequence?->items->pluck('call_sign_id')->values()->all() ?? [];
+
+        if ($ids === []) {
+            return;
+        }
+
+        $entries = RosterEntry::query()
+            ->where('roster_version_id', $version->getKey())
+            ->working()
+            ->orderBy('starts_at')
+            ->get();
+
+        if ($entries->isEmpty()) {
+            return;
+        }
+
+        $worked = $this->workedSigns($groupId, $version);
+        $pins = EmployeeCallSignPin::query()->where('enabled', true)->pluck('call_sign_id', 'employee_id');
+        $perEmployee = $this->settings->get('call_sign_mode') !== 'group';
+
+        $cursor = [];
+
+        foreach ($entries as $entry) {
+            $key = $perEmployee ? $entry->employee_id : $groupId;
+            $dateKey = $entry->employee_id.'|'.$entry->work_date->toDateString();
+
+            if (! array_key_exists($key, $cursor)) {
+                $cursor[$key] = $this->lastIndex($groupId, $ids, $perEmployee ? $entry->employee_id : null);
+            }
+
+            if ($worked->has($dateKey)) {
+                $position = array_search($worked[$dateKey], $ids, true);
+
+                if ($position !== false) {
+                    $cursor[$key] = $position;
+                }
+
+                $entry->update(['call_sign_id' => $worked[$dateKey]]);
+
+                continue;
+            }
+
+            if ($pins->has($entry->employee_id)) {
+                $entry->update(['call_sign_id' => $pins[$entry->employee_id]]);
+
+                continue;
+            }
+
+            $cursor[$key] = ($cursor[$key] + 1) % count($ids);
+
+            $entry->update(['call_sign_id' => $ids[$cursor[$key]]]);
+        }
+    }
+
+    /**
+     * Commits every worked shift that has a planned sign and has ended. A shift is counted once per
+     * employee, date and group, however many roster versions it appears in.
+     */
+    public function commitWorked(CarbonImmutable $now): int
+    {
+        $due = RosterEntry::query()
+            ->working()
+            ->whereNotNull('call_sign_id')
+            ->where('ends_at', '<=', $now->toDateTimeString())
+            ->with('version.roster')
+            ->get();
+
+        $counted = 0;
+
+        foreach ($due as $entry) {
+            $groupId = $entry->version->roster->work_group_id;
+
+            $exists = CallSignUsage::query()
+                ->where('employee_id', $entry->employee_id)
+                ->where('work_group_id', $groupId)
+                ->whereDate('work_date', $entry->work_date->toDateString())
+                ->exists();
+
+            if ($exists) {
+                continue;
+            }
+
+            CallSignUsage::query()->create([
+                'roster_entry_id' => $entry->getKey(),
+                'employee_id' => $entry->employee_id,
+                'call_sign_id' => $entry->call_sign_id,
+                'work_group_id' => $groupId,
+                'work_date' => $entry->work_date->toDateString(),
+                'committed_at' => $now,
+            ]);
+
+            $counted++;
+        }
+
+        return $counted;
+    }
+
+    /**
+     * A supervisor's manual change on a draft. Logged. Refused when the duplicate rule is on and another
+     * shift that overlaps in time already has the same sign.
+     */
+    public function setManual(RosterEntry $entry, CallSign $callSign, User $by, string $reason): RosterEntry
+    {
+        if ($entry->version->isApproved()) {
+            throw ValidationException::withMessages(['version' => 'الجدول معتمد. التعديل يتم بنسخة جديدة.']);
+        }
+
+        if (blank($reason)) {
+            throw ValidationException::withMessages(['reason' => 'اكتب سبب تغيير النداء.']);
+        }
+
+        if ((bool) $this->settings->get('call_sign_duplicate_rule')) {
+            $clash = RosterEntry::query()
+                ->where('roster_version_id', $entry->roster_version_id)
+                ->where('call_sign_id', $callSign->getKey())
+                ->where('id', '!=', $entry->getKey())
+                ->working()
+                ->where('starts_at', '<', $entry->ends_at)
+                ->where('ends_at', '>', $entry->starts_at)
+                ->exists();
+
+            if ($clash) {
+                throw ValidationException::withMessages(['call_sign' => 'هذا النداء مستخدم في نوبة متزامنة.']);
+            }
+        }
+
+        return DB::transaction(function () use ($entry, $callSign, $reason): RosterEntry {
+            $before = $entry->call_sign_id;
+            $entry->update(['call_sign_id' => $callSign->getKey()]);
+
+            $this->audit->record(
+                action: 'call_sign.change',
+                subject: $entry,
+                before: ['call_sign_id' => $before],
+                after: ['call_sign_id' => $callSign->getKey()],
+                reason: $reason,
+            );
+
+            return $entry;
+        });
+    }
+
+    /**
+     * The sign history of an employee: every committed usage, newest work date first.
+     *
+     * @return Collection<int, CallSignUsage>
+     */
+    public function history(int $employeeId): Collection
+    {
+        return CallSignUsage::query()
+            ->where('employee_id', $employeeId)
+            ->with('callSign')
+            ->orderByDesc('work_date')
+            ->orderByDesc('id')
+            ->get();
+    }
+
+    /**
+     * Committed signs for the version's period, keyed by "employee|date".
+     *
+     * @return Collection<string, int>
+     */
+    private function workedSigns(int $groupId, RosterVersion $version): Collection
+    {
+        return CallSignUsage::query()
+            ->where('work_group_id', $groupId)
+            ->whereBetween('work_date', [
+                $version->roster->period_start->toDateString(),
+                $version->roster->period_end->toDateString(),
+            ])
+            ->get()
+            ->mapWithKeys(fn (CallSignUsage $usage): array => [
+                $usage->employee_id.'|'.$usage->work_date->toDateString() => $usage->call_sign_id,
+            ]);
+    }
+
+    /**
+     * Index in the sequence of the last committed sign (of the employee, or of the group), or -1 when none.
+     *
+     * @param  list<int>  $ids
+     */
+    private function lastIndex(int $groupId, array $ids, ?int $employeeId = null): int
+    {
+        $last = CallSignUsage::query()
+            ->where('work_group_id', $groupId)
+            ->when($employeeId !== null, fn ($query) => $query->where('employee_id', $employeeId))
+            ->orderByDesc('committed_at')
+            ->orderByDesc('id')
+            ->first();
+
+        if ($last === null) {
+            return -1;
+        }
+
+        $position = array_search($last->call_sign_id, $ids, true);
+
+        return $position === false ? -1 : $position;
+    }
+}
