@@ -43,12 +43,18 @@ class RewardService
                 ->where('reward_rule_id', $rule->getKey())
                 ->whereIn('status', [PointClaim::STATUS_ELIGIBLE, PointClaim::STATUS_REQUESTED])
                 ->exists())
-            ->map(fn (RewardRule $rule): PointClaim => PointClaim::query()->create([
-                'employee_id' => $employee->getKey(),
-                'reward_rule_id' => $rule->getKey(),
-                'status' => PointClaim::STATUS_ELIGIBLE,
-                'points_snapshot' => $rule->points_required,
-            ]))
+            ->map(function (RewardRule $rule) use ($employee): PointClaim {
+                $claim = PointClaim::query()->create([
+                    'employee_id' => $employee->getKey(),
+                    'reward_rule_id' => $rule->getKey(),
+                    'status' => PointClaim::STATUS_ELIGIBLE,
+                    'points_snapshot' => $rule->points_required,
+                ]);
+
+                app(WorkforceNotifier::class)->rewardEligible($claim->load(['employee.user', 'rule']));
+
+                return $claim;
+            })
             ->values();
     }
 

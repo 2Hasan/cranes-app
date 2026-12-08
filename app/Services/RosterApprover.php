@@ -54,6 +54,12 @@ class RosterApprover
 
             $this->lockPatterns($version);
 
+            app(WorkforceNotifier::class)->rosterApproved($version);
+            app(WorkforceNotifier::class)->understaffed(
+                $version->roster,
+                array_values(array_filter($warnings, fn (array $warning): bool => isset($warning['shift']))),
+            );
+
             $this->audit->record(
                 action: 'roster.approve',
                 subject: $version,

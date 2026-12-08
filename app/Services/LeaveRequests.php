@@ -75,6 +75,8 @@ class LeaveRequests
                 ]);
             }
 
+            app(WorkforceNotifier::class)->leaveSubmitted($request);
+
             $this->audit->record(action: 'leave.submit', subject: $request, after: [
                 'type' => $type->code,
                 'starts_on' => $startsOn->toDateString(),
@@ -130,6 +132,8 @@ class LeaveRequests
 
             $this->roster->apply($request, $by);
 
+            app(WorkforceNotifier::class)->leaveDecided($request);
+
             $this->audit->record(
                 action: 'leave.approve',
                 subject: $request,
@@ -160,6 +164,8 @@ class LeaveRequests
             ]);
 
             $this->audit->record(action: 'leave.reject', subject: $request, reason: $reason);
+
+            app(WorkforceNotifier::class)->leaveDecided($request);
 
             return $request;
         });

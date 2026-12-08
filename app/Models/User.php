@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use NotificationChannels\WebPush\HasPushSubscriptions;
@@ -41,8 +42,18 @@ class User extends Authenticatable implements FilamentUser
         return $this->belongsTo(Site::class);
     }
 
+    /** @return HasOne<Employee, $this> */
+    public function employee(): HasOne
+    {
+        return $this->hasOne(Employee::class);
+    }
+
     public function canAccessPanel(Panel $panel): bool
     {
-        return $this->is_active;
+        if ($panel->getId() === 'me') {
+            return (bool) $this->is_active && $this->employee()->exists();
+        }
+
+        return (bool) $this->is_active;
     }
 }
