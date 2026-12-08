@@ -1,0 +1,267 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\EmployeeStatus;
+use App\Enums\WorkType;
+use App\Models\CoverAssignment;
+use App\Models\Employee;
+use App\Models\LeaveRequest;
+use App\Models\Roster;
+use App\Models\RosterEntry;
+use App\Models\ShiftType;
+use App\Models\User;
+use App\Models\WorkGroup;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Temporary cover of a shift by a day-staff employee: checks at request time, roster entry on approval,
+ * fair suggestions, and totals for the register.
+ */
+class CoverService
+{
+    public function __construct(
+        private RestRuleEngine $rules,
+        private RosterVersioner $versioner,
+        private AuditLogger $audit,
+    ) {}
+
+    public function request(
+        Employee $employee,
+        WorkGroup $group,
+        ShiftType $shift,
+        CarbonImmutable $day,
+        string $reason,
+        ?User $by = null,
+    ): CoverAssignment {
+        if (blank($reason)) {
+            throw ValidationException::withMessages(['reason' => 'اكتب سبب التكليف.']);
+        }
+
+        $conflicts = $this->conflicts($employee, $shift, $day);
+
+        if ($conflicts !== []) {
+            throw ValidationException::withMessages(['conflict' => $conflicts]);
+        }
+
+        return DB::transaction(function () use ($employee, $group, $shift, $day, $reason, $by): CoverAssignment {
+            $cover = CoverAssignment::query()->create([
+                'employee_id' => $employee->getKey(),
+                'work_group_id' => $group->getKey(),
+                'shift_type_id' => $shift->getKey(),
+                'work_date' => $day->toDateString(),
+                'hours' => round($shift->durationMinutes() / 60, 2),
+                'reason' => $reason,
+                'status' => CoverAssignment::STATUS_REQUESTED,
+                'created_by' => $by?->getKey(),
+            ]);
+
+            $this->audit->record(action: 'cover.request', subject: $cover, reason: $reason);
+
+            return $cover;
+        });
+    }
+
+    /**
+     * Approval puts the cover on the group's roster for that day as a cover entry.
+     */
+    public function approve(CoverAssignment $cover, User $by): CoverAssignment
+    {
+        if ($cover->status !== CoverAssignment::STATUS_REQUESTED) {
+            throw ValidationException::withMessages(['status' => 'لا يمكن اعتماد تكليف بهذه الحالة.']);
+        }
+
+        $day = CarbonImmutable::instance($cover->work_date);
+        $shift = $cover->shiftType;
+
+        return DB::transaction(function () use ($cover, $by, $day, $shift): CoverAssignment {
+            $roster = Roster::query()
+                ->where('work_group_id', $cover->work_group_id)
+                ->whereDate('period_start', '<=', $day->toDateString())
+                ->whereDate('period_end', '>=', $day->toDateString())
+                ->first();
+
+            if ($roster === null || $roster->latestVersion() === null) {
+                throw ValidationException::withMessages(['roster' => 'لا يوجد جدول لهذه المجموعة يغطي هذا التاريخ.']);
+            }
+
+            $latest = $roster->latestVersion();
+            $target = $latest->isApproved()
+                ? $this->versioner->newDraft($roster, $by, 'تكليف تغطية معتمد')
+                : $latest;
+
+            $start = CarbonImmutable::parse($day->toDateString().' '.$shift->starts_at);
+
+            RosterEntry::query()->create([
+                'roster_version_id' => $target->getKey(),
+                'employee_id' => $cover->employee_id,
+                'work_date' => $day->toDateString(),
+                'shift_type_id' => $shift->getKey(),
+                'status' => RosterEntry::STATUS_COVER,
+                'source' => RosterEntry::SOURCE_COVER,
+                'starts_at' => $start->toDateTimeString(),
+                'ends_at' => $start->addMinutes($shift->durationMinutes())->toDateTimeString(),
+            ]);
+
+            $cover->update([
+                'status' => CoverAssignment::STATUS_APPROVED,
+                'approved_by' => $by->getKey(),
+                'approved_at' => now(),
+            ]);
+
+            $this->audit->record(action: 'cover.approve', subject: $cover, after: ['roster_version' => $target->version_no]);
+
+            return $cover;
+        });
+    }
+
+    public function reject(CoverAssignment $cover, User $by, string $reason): CoverAssignment
+    {
+        if ($cover->status !== CoverAssignment::STATUS_REQUESTED) {
+            throw ValidationException::withMessages(['status' => 'لا يمكن رفض تكليف بهذه الحالة.']);
+        }
+
+        if (blank($reason)) {
+            throw ValidationException::withMessages(['reason' => 'اكتب سبب الرفض.']);
+        }
+
+        $cover->update(['status' => CoverAssignment::STATUS_REJECTED, 'approved_by' => $by->getKey(), 'approved_at' => now()]);
+
+        $this->audit->record(action: 'cover.reject', subject: $cover, reason: $reason);
+
+        return $cover;
+    }
+
+    /**
+     * Why an employee cannot cover this shift on this day. Empty when they can.
+     *
+     * @return list<string>
+     */
+    public function conflicts(Employee $employee, ShiftType $shift, CarbonImmutable $day): array
+    {
+        $problems = [];
+
+        if ($employee->work_type !== WorkType::Day || $employee->status !== EmployeeStatus::Active) {
+            $problems[] = 'التغطية متاحة لموظف نهاري ثابت على رأس العمل فقط.';
+        }
+
+        $schedule = $employee->daySchedule;
+
+        $shiftStart = CarbonImmutable::parse($day->toDateString().' '.$shift->starts_at);
+        $shiftEnd = $shiftStart->addMinutes($shift->durationMinutes());
+
+        if ($schedule !== null && $schedule->worksOn($day)) {
+            $window = $schedule->windowOn($day);
+
+            if ($shiftStart->lt($window['end']) && $shiftEnd->gt($window['start'])) {
+                $problems[] = 'يتعارض مع دوامه النهاري في نفس التاريخ.';
+            }
+        }
+
+        $onLeave = LeaveRequest::query()
+            ->where('employee_id', $employee->getKey())
+            ->where('status', LeaveRequest::STATUS_APPROVED)
+            ->whereDate('starts_on', '<=', $day->toDateString())
+            ->whereDate('ends_on', '>=', $day->toDateString())
+            ->exists();
+
+        if ($onLeave) {
+            $problems[] = 'الموظف في إجازة معتمدة في هذا التاريخ.';
+        }
+
+        $existing = CoverAssignment::query()
+            ->where('employee_id', $employee->getKey())
+            ->approved()
+            ->whereDate('work_date', '>=', $day->subDay()->toDateString())
+            ->whereDate('work_date', '<=', $day->addDay()->toDateString())
+            ->with('shiftType')
+            ->get();
+
+        $shifts = $existing->map(fn (CoverAssignment $cover): array => $this->window($cover))
+            ->push($this->windowFor($shift, $day))
+            ->sortBy('start')
+            ->values()
+            ->all();
+
+        foreach ($this->rules->check($shifts) as $finding) {
+            if ($finding['severity'] === RestRuleEngine::SEVERITY_BLOCK) {
+                $problems[] = $finding['message'];
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Candidates for a shift, fewest covers and hours this month first. Anyone who conflicts is left out.
+     *
+     * @return Collection<int, array{employee: Employee, count: int, hours: float}>
+     */
+    public function suggestions(WorkGroup $group, ShiftType $shift, CarbonImmutable $day, int $limit = 5): Collection
+    {
+        $monthStart = $day->startOfMonth()->toDateString();
+        $monthEnd = $day->endOfMonth()->toDateString();
+
+        return Employee::query()
+            ->day()
+            ->where('status', EmployeeStatus::Active)
+            ->with('daySchedule')
+            ->get()
+            ->filter(fn (Employee $employee): bool => $this->conflicts($employee, $shift, $day) === [])
+            ->map(function (Employee $employee) use ($monthStart, $monthEnd): array {
+                $covers = CoverAssignment::query()
+                    ->where('employee_id', $employee->getKey())
+                    ->approved()
+                    ->whereBetween('work_date', [$monthStart, $monthEnd]);
+
+                return [
+                    'employee' => $employee,
+                    'count' => (clone $covers)->count(),
+                    'hours' => (float) (clone $covers)->sum('hours'),
+                ];
+            })
+            ->sortBy([['count', 'asc'], ['hours', 'asc']])
+            ->take($limit)
+            ->values();
+    }
+
+    /**
+     * Call-outs and hours per employee for a month, for the register.
+     *
+     * @return Collection<int, object>
+     */
+    public function monthlyTotals(CarbonImmutable $month): Collection
+    {
+        return CoverAssignment::query()
+            ->approved()
+            ->whereBetween('work_date', [$month->startOfMonth()->toDateString(), $month->endOfMonth()->toDateString()])
+            ->select('employee_id', DB::raw('COUNT(*) as call_outs'), DB::raw('SUM(hours) as hours'))
+            ->groupBy('employee_id')
+            ->orderByDesc('call_outs')
+            ->with('employee')
+            ->get();
+    }
+
+    /** @return array{start: CarbonImmutable, end: CarbonImmutable, code: string, label: string, date: string} */
+    private function window(CoverAssignment $cover): array
+    {
+        return $this->windowFor($cover->shiftType, CarbonImmutable::instance($cover->work_date));
+    }
+
+    /** @return array{start: CarbonImmutable, end: CarbonImmutable, code: string, label: string, date: string} */
+    private function windowFor(ShiftType $shift, CarbonImmutable $day): array
+    {
+        $start = CarbonImmutable::parse($day->toDateString().' '.$shift->starts_at);
+
+        return [
+            'start' => $start,
+            'end' => $start->addMinutes($shift->durationMinutes()),
+            'code' => $shift->code,
+            'label' => $shift->name,
+            'date' => $day->toDateString(),
+        ];
+    }
+}

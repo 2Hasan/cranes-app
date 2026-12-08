@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 #[UseFactory(EmployeeFactory::class)]
 class Employee extends Model
@@ -71,6 +72,12 @@ class Employee extends Model
     public function patternOverrides(): HasMany
     {
         return $this->hasMany(EmployeePatternOverride::class);
+    }
+
+    /** @return HasOne<DaySchedule, $this> */
+    public function daySchedule(): HasOne
+    {
+        return $this->hasOne(DaySchedule::class);
     }
 
     /** The group the employee belongs to on the given date, or null when unassigned. */
