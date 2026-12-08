@@ -1,0 +1,87 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\EmployeePatternOverride;
+use App\Models\GroupPattern;
+use App\Models\PatternVersion;
+use App\Models\RosterEntry;
+use App\Models\RosterVersion;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Approves a draft version. Blocks refuse approval. Warnings (consecutive days, understaffed shifts)
+ * need a written reason. Approval freezes the pattern versions the roster was built from.
+ */
+class RosterApprover
+{
+    public function __construct(
+        private RosterChecker $checker,
+        private AuditLogger $audit,
+    ) {}
+
+    public function approve(RosterVersion $version, User $by, ?string $reason = null): RosterVersion
+    {
+        if ($version->isApproved()) {
+            throw ValidationException::withMessages(['version' => 'هذه النسخة معتمدة بالفعل.']);
+        }
+
+        $checked = $this->checker->check($version);
+
+        $blocks = collect($checked['findings'])->where('severity', RestRuleEngine::SEVERITY_BLOCK)->pluck('message')->all();
+
+        if ($blocks !== []) {
+            throw ValidationException::withMessages(['rest' => $blocks]);
+        }
+
+        $warnings = [...$checked['findings'], ...$checked['understaffed']];
+
+        if ($warnings !== [] && blank($reason)) {
+            throw ValidationException::withMessages([
+                'reason' => 'في الجدول '.count($warnings).' تحذيراً. اكتب سبب الاعتماد مع التحذيرات.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($version, $by, $reason, $warnings): RosterVersion {
+            $version->update([
+                'status' => RosterVersion::STATUS_APPROVED,
+                'approved_by' => $by->getKey(),
+                'approved_at' => now(),
+                'reason' => $reason,
+            ]);
+
+            $this->lockPatterns($version);
+
+            $this->audit->record(
+                action: 'roster.approve',
+                subject: $version,
+                after: ['version' => $version->version_no, 'warnings' => $warnings],
+                reason: $reason,
+            );
+
+            return $version;
+        });
+    }
+
+    /** Pattern versions used by an approved roster can no longer be edited in place. */
+    private function lockPatterns(RosterVersion $version): void
+    {
+        $groupId = $version->roster->work_group_id;
+
+        $employeeIds = RosterEntry::query()
+            ->where('roster_version_id', $version->getKey())
+            ->distinct()
+            ->pluck('employee_id');
+
+        $versionIds = GroupPattern::query()
+            ->where('work_group_id', $groupId)
+            ->pluck('pattern_version_id')
+            ->merge(EmployeePatternOverride::query()->whereIn('employee_id', $employeeIds)->pluck('pattern_version_id'))
+            ->unique()
+            ->all();
+
+        PatternVersion::query()->whereIn('id', $versionIds)->update(['locked' => true]);
+    }
+}
