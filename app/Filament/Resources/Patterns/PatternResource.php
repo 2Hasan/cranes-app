@@ -1,0 +1,127 @@
+<?php
+
+namespace App\Filament\Resources\Patterns;
+
+use App\Filament\Resources\Patterns\Pages\ManagePatterns;
+use App\Models\Pattern;
+use App\Models\ShiftType;
+use App\Services\PatternAssignments;
+use BackedEnum;
+use Filament\Actions\EditAction;
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
+use Filament\Resources\Resource;
+use Filament\Schemas\Components\Component;
+use Filament\Schemas\Schema;
+use Filament\Support\Icons\Heroicon;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Table;
+
+class PatternResource extends Resource
+{
+    protected static ?string $model = Pattern::class;
+
+    protected static ?string $modelLabel = 'نمط دوام';
+
+    protected static ?string $pluralModelLabel = 'أنماط الدوام';
+
+    protected static ?string $navigationLabel = 'أنماط الدوام';
+
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedArrowPath;
+
+    /** @return array<int, Component> */
+    public static function components(): array
+    {
+        return [
+            TextInput::make('name')
+                ->label('اسم النمط')
+                ->required()
+                ->maxLength(80),
+            Toggle::make('is_active')
+                ->label('مفعّل')
+                ->default(true),
+            Repeater::make('steps')
+                ->label('خطوات الدورة (الخطوة الأولى تقع في يوم التاريخ المرجعي)')
+                ->schema([
+                    Select::make('shift_type_id')
+                        ->label('النوبة')
+                        ->options(fn (): array => ShiftType::query()->where('is_active', true)->orderBy('starts_at')->pluck('name', 'id')->all())
+                        ->placeholder('راحة')
+                        ->nullable(),
+                    TextInput::make('off_label')
+                        ->label('اسم الراحة')
+                        ->default('راحة')
+                        ->maxLength(40),
+                ])
+                ->columns(2)
+                ->minItems(1)
+                ->required()
+                ->reorderable()
+                ->defaultItems(2),
+        ];
+    }
+
+    public static function form(Schema $schema): Schema
+    {
+        return $schema->components(self::components());
+    }
+
+    public static function table(Table $table): Table
+    {
+        return $table
+            ->defaultSort('name')
+            ->columns([
+                TextColumn::make('name')->label('النمط')->weight('semibold')->searchable(),
+                TextColumn::make('versions_count')->label('عدد الإصدارات')->counts('versions'),
+            ])
+            ->recordActions([
+                EditAction::make()
+                    ->label('تعديل')
+                    ->schema(self::components())
+                    ->fillForm(fn (Pattern $record): array => [
+                        'name' => $record->name,
+                        'is_active' => $record->is_active,
+                        'steps' => $record->versions()->orderByDesc('version_no')->first()?->steps
+                            ?->map(fn ($step): array => [
+                                'shift_type_id' => $step->shift_type_id,
+                                'off_label' => $step->off_label,
+                            ])->all() ?? [],
+                    ])
+                    ->using(fn (Pattern $record, array $data): Pattern => self::save($record, $data)),
+            ]);
+    }
+
+    /**
+     * Saves through the service: a pattern in use gets a new version, so old rosters keep the steps they used.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public static function save(?Pattern $pattern, array $data): Pattern
+    {
+        return app(PatternAssignments::class)->savePattern(
+            $pattern,
+            $data['name'],
+            $data['steps'] ?? [],
+            (bool) ($data['is_active'] ?? true),
+        );
+    }
+
+    public static function getPages(): array
+    {
+        return [
+            'index' => ManagePatterns::route('/'),
+        ];
+    }
+
+    public static function canViewAny(): bool
+    {
+        return auth()->user()?->can('patterns.manage') ?? false;
+    }
+
+    public static function canCreate(): bool
+    {
+        return auth()->user()?->can('patterns.manage') ?? false;
+    }
+}

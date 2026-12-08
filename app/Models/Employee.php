@@ -67,6 +67,12 @@ class Employee extends Model
         return $this->hasMany(EmployeeGroupAssignment::class);
     }
 
+    /** @return HasMany<EmployeePatternOverride, $this> */
+    public function patternOverrides(): HasMany
+    {
+        return $this->hasMany(EmployeePatternOverride::class);
+    }
+
     /** The group the employee belongs to on the given date, or null when unassigned. */
     public function groupOn(CarbonInterface $date): ?WorkGroup
     {

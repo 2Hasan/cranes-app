@@ -5,14 +5,23 @@ namespace App\Filament\Resources\Employees\Tables;
 use App\Enums\EmployeeStatus;
 use App\Filament\Resources\Employees\Schemas\EmployeeForm;
 use App\Models\Employee;
+use App\Models\PatternVersion;
 use App\Models\WorkGroup;
+use App\Services\PatternAssignments;
+use Carbon\CarbonImmutable;
+use Filament\Actions\Action;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
 use Filament\Tables\Columns\Layout\Split;
 use Filament\Tables\Columns\Layout\Stack;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Validation\ValidationException;
 
 class EmployeesTable
 {
@@ -74,6 +83,43 @@ class EmployeesTable
                     ->label('تعديل')
                     ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)
                     ->using(fn (Employee $record, array $data): Employee => EmployeeForm::save($record, $data)),
+                Action::make('personalPattern')
+                    ->label('نمط خاص')
+                    ->visible(fn (): bool => auth()->user()?->can('patterns.manage') ?? false)
+                    ->schema([
+                        Select::make('pattern_version_id')
+                            ->label('النمط')
+                            ->options(fn (): array => PatternVersion::query()
+                                ->with('pattern')
+                                ->orderByDesc('version_no')
+                                ->get()
+                                ->mapWithKeys(fn (PatternVersion $version): array => [
+                                    $version->getKey() => $version->pattern->name.' (الإصدار '.$version->version_no.')',
+                                ])
+                                ->all())
+                            ->required()
+                            ->searchable(),
+                        DatePicker::make('anchor_date')->label('تاريخ بداية الدورة')->native(false)->required(),
+                        DatePicker::make('starts_on')->label('يسري من تاريخ')->native(false)->required(),
+                        TextInput::make('reason')->label('السبب')->required()->maxLength(500),
+                    ])
+                    ->action(function (Employee $record, array $data): void {
+                        try {
+                            app(PatternAssignments::class)->assignEmployee(
+                                $record,
+                                PatternVersion::query()->findOrFail($data['pattern_version_id']),
+                                CarbonImmutable::parse($data['anchor_date']),
+                                CarbonImmutable::parse($data['starts_on']),
+                                $data['reason'],
+                            );
+                        } catch (ValidationException $exception) {
+                            Notification::make()->title('لم يُحفظ النمط الخاص')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
+
+                            return;
+                        }
+
+                        Notification::make()->title('تم تعيين النمط الخاص')->success()->send();
+                    }),
             ])
             ->emptyStateHeading('لا يوجد موظفو نوبات')
             ->emptyStateDescription('أضف موظفاً جديداً أو استورد القائمة من Excel.');

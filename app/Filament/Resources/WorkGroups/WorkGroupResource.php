@@ -3,11 +3,20 @@
 namespace App\Filament\Resources\WorkGroups;
 
 use App\Filament\Resources\WorkGroups\Pages\ManageWorkGroups;
+use App\Models\GroupMinStaff;
+use App\Models\PatternVersion;
+use App\Models\ShiftType;
 use App\Models\WorkGroup;
+use App\Services\PatternAssignments;
 use BackedEnum;
+use Carbon\CarbonImmutable;
+use Filament\Actions\Action;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
@@ -15,6 +24,7 @@ use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Validation\ValidationException;
 
 class WorkGroupResource extends Resource
 {
@@ -67,6 +77,79 @@ class WorkGroupResource extends Resource
                 EditAction::make()
                     ->label('تعديل')
                     ->visible(fn (): bool => auth()->user()?->can('groups.manage') ?? false),
+                Action::make('pattern')
+                    ->label('نمط الدوام')
+                    ->visible(fn (): bool => auth()->user()?->can('groups.manage') ?? false)
+                    ->schema([
+                        Select::make('pattern_version_id')
+                            ->label('النمط')
+                            ->options(fn (): array => PatternVersion::query()
+                                ->with('pattern')
+                                ->orderByDesc('version_no')
+                                ->get()
+                                ->mapWithKeys(fn (PatternVersion $version): array => [
+                                    $version->getKey() => $version->pattern->name.' (الإصدار '.$version->version_no.')',
+                                ])
+                                ->all())
+                            ->required()
+                            ->searchable(),
+                        DatePicker::make('anchor_date')
+                            ->label('تاريخ بداية الدورة (الخطوة الأولى)')
+                            ->native(false)
+                            ->required(),
+                        DatePicker::make('starts_on')
+                            ->label('يسري من تاريخ')
+                            ->native(false)
+                            ->required()
+                            ->helperText('لا يمكن أن يكون في الماضي، ولا يغيّر الجداول السابقة.'),
+                    ])
+                    ->action(function (WorkGroup $record, array $data): void {
+                        try {
+                            app(PatternAssignments::class)->assignGroup(
+                                $record,
+                                PatternVersion::query()->findOrFail($data['pattern_version_id']),
+                                CarbonImmutable::parse($data['anchor_date']),
+                                CarbonImmutable::parse($data['starts_on']),
+                                auth()->user(),
+                            );
+                        } catch (ValidationException $exception) {
+                            Notification::make()->title('لم يُحفظ النمط')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
+
+                            return;
+                        }
+
+                        Notification::make()->title('تم تعيين نمط الدوام')->success()->send();
+                    }),
+                Action::make('minimums')
+                    ->label('الحد الأدنى')
+                    ->visible(fn (): bool => auth()->user()?->can('groups.manage') ?? false)
+                    ->schema(function (WorkGroup $record): array {
+                        $current = GroupMinStaff::query()->where('work_group_id', $record->getKey())->pluck('minimum', 'shift_type_id');
+
+                        return ShiftType::query()
+                            ->where('is_active', true)
+                            ->orderBy('starts_at')
+                            ->get()
+                            ->map(fn (ShiftType $shift): TextInput => TextInput::make('min_'.$shift->getKey())
+                                ->label('الحد الأدنى في '.$shift->name)
+                                ->numeric()
+                                ->minValue(0)
+                                ->default($current[$shift->getKey()] ?? 0))
+                            ->all();
+                    })
+                    ->action(function (WorkGroup $record, array $data): void {
+                        $minimums = [];
+
+                        foreach ($data as $key => $value) {
+                            if (str_starts_with($key, 'min_')) {
+                                $minimums[(int) substr($key, 4)] = (int) $value;
+                            }
+                        }
+
+                        app(PatternAssignments::class)->setMinimums($record, $minimums);
+
+                        Notification::make()->title('تم حفظ الحد الأدنى')->success()->send();
+                    }),
             ]);
     }
 
