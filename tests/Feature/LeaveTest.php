@@ -13,12 +13,14 @@ use App\Models\ShiftType;
 use App\Models\User;
 use App\Models\WorkGroup;
 use App\Services\GroupMembership;
+use App\Services\LeaveCalendar;
 use App\Services\LeaveLedger;
 use App\Services\LeaveRequests;
 use App\Services\PatternAssignments;
 use App\Services\RosterGenerator;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -89,7 +91,40 @@ class LeaveTest extends TestCase
         $this->assertNotNull($ledger->accrueAnnual($this->employee, $this->annual, 2027));
         $this->assertNull($ledger->accrueAnnual($this->employee, $this->annual, 2027));
 
-        $this->assertSame(21, $ledger->balance($this->employee, $this->annual));
+        $this->assertSame(30, $ledger->balance($this->employee, $this->annual));
+    }
+
+    public function test_only_the_carry_over_cap_survives_into_the_next_year(): void
+    {
+        $ledger = app(LeaveLedger::class);
+
+        $ledger->accrueAnnual($this->employee, $this->annual, 2027);
+        app(LeaveRequests::class)->approve($this->leave($this->annual, '2027-02-01', '2027-02-05'), $this->user);
+        $this->assertSame(25, $ledger->balance($this->employee, $this->annual));
+
+        // 25 left; the cap is 10, so 15 expire and the new year's 30 days come on top.
+        $ledger->accrueAnnual($this->employee, $this->annual, 2028);
+
+        $this->assertSame(40, $ledger->balance($this->employee, $this->annual));
+        $this->assertDatabaseHas('leave_ledger_entries', ['kind' => 'expiry', 'amount' => -15]);
+    }
+
+    public function test_the_yearly_command_credits_the_current_year_and_is_safe_to_rerun(): void
+    {
+        $this->artisan('leave:accrue-annual')->assertSuccessful();
+        $this->artisan('leave:accrue-annual')->assertSuccessful();
+
+        $this->assertSame(30, app(LeaveLedger::class)->balance($this->employee, $this->annual));
+    }
+
+    public function test_the_yearly_run_credits_every_active_employee_once(): void
+    {
+        $other = Employee::factory()->create(['status' => EmployeeStatus::Active]);
+        Employee::factory()->create(['status' => EmployeeStatus::Left]);
+
+        $this->assertSame(2, app(LeaveLedger::class)->accrueYearForAll(2027, $this->user));
+        $this->assertSame(0, app(LeaveLedger::class)->accrueYearForAll(2027, $this->user));
+        $this->assertSame(30, app(LeaveLedger::class)->balance($other, $this->annual));
     }
 
     public function test_approving_a_balance_leave_deducts_its_days(): void
@@ -99,7 +134,7 @@ class LeaveTest extends TestCase
         $request = app(LeaveRequests::class)->approve($this->leave($this->annual, '2027-02-01', '2027-02-03'), $this->user);
 
         $this->assertSame(LeaveRequest::STATUS_APPROVED, $request->status);
-        $this->assertSame(18, app(LeaveLedger::class)->balance($this->employee, $this->annual));
+        $this->assertSame(27, app(LeaveLedger::class)->balance($this->employee, $this->annual));
     }
 
     public function test_a_leave_larger_than_the_balance_is_refused(): void
@@ -178,11 +213,11 @@ class LeaveTest extends TestCase
         app(LeaveLedger::class)->accrueAnnual($this->employee, $this->annual, 2027);
 
         $request = app(LeaveRequests::class)->approve($this->leave($this->annual, '2027-01-05', '2027-01-06'), $this->user);
-        $this->assertSame(19, app(LeaveLedger::class)->balance($this->employee, $this->annual));
+        $this->assertSame(28, app(LeaveLedger::class)->balance($this->employee, $this->annual));
 
         app(LeaveRequests::class)->cancel($request, $this->user, 'تغيّر الظرف');
 
-        $this->assertSame(21, app(LeaveLedger::class)->balance($this->employee, $this->annual));
+        $this->assertSame(30, app(LeaveLedger::class)->balance($this->employee, $this->annual));
         $this->assertSame(0, RosterEntry::query()->where('status', RosterEntry::STATUS_LEAVE)->count());
     }
 
@@ -224,6 +259,85 @@ class LeaveTest extends TestCase
 
         $this->assertSame(1, $changed);
         $this->assertSame(LeaveRequest::STATUS_TAKEN, LeaveRequest::query()->firstOrFail()->status);
+    }
+
+    public function test_an_hourly_leave_records_its_hours_and_no_days(): void
+    {
+        $permission = LeaveType::query()->create([
+            'code' => 'permission',
+            'name' => 'إذن',
+            'unit' => 'hours',
+            'has_balance' => false,
+            'requires_attachment' => false,
+            'approver_role' => 'supervisor',
+            'color' => 'gray',
+            'is_active' => true,
+        ]);
+
+        $request = app(LeaveRequests::class)->submit(
+            $this->employee,
+            $permission,
+            CarbonImmutable::parse('2027-02-01'),
+            CarbonImmutable::parse('2027-02-01'),
+            null,
+            $this->user,
+            [],
+            2.5,
+        );
+
+        $this->assertSame(0, $request->days);
+        $this->assertEquals(2.5, (float) $request->fresh()->hours);
+
+        $this->expectException(ValidationException::class);
+
+        app(LeaveRequests::class)->submit($this->employee, $permission, CarbonImmutable::parse('2027-02-02'), CarbonImmutable::parse('2027-02-02'), null, $this->user, [], 30);
+    }
+
+    public function test_a_leave_attachment_is_served_only_to_approvers_and_the_employee(): void
+    {
+        Storage::fake('local');
+        Storage::disk('local')->put('leave-attachments/medical.pdf', 'pdf');
+
+        $request = app(LeaveRequests::class)->submit(
+            $this->employee,
+            $this->sick,
+            CarbonImmutable::parse('2027-02-01'),
+            CarbonImmutable::parse('2027-02-02'),
+            null,
+            $this->user,
+            [['path' => 'leave-attachments/medical.pdf', 'name' => 'medical.pdf']],
+        );
+        $attachment = $request->attachments()->firstOrFail();
+
+        $owner = User::factory()->create(['is_active' => true]);
+        $this->employee->update(['user_id' => $owner->getKey()]);
+
+        $approver = User::factory()->create(['is_active' => true]);
+        $approver->assignRole('supervisor');
+
+        $stranger = User::factory()->create(['is_active' => true]);
+
+        $this->actingAs($stranger)->get(route('leave-attachments.download', $attachment))->assertForbidden();
+        $this->actingAs($approver)->get(route('leave-attachments.download', $attachment))->assertOk();
+        $this->actingAs($owner)->get(route('leave-attachments.download', $attachment))->assertOk();
+    }
+
+    public function test_the_leave_calendar_shows_who_is_on_leave_each_day_and_the_page_opens(): void
+    {
+        $leave = $this->leave($this->casual, '2027-02-03', '2027-02-04');
+        app(LeaveRequests::class)->approve($leave, $this->user);
+
+        $month = app(LeaveCalendar::class)->month(CarbonImmutable::parse('2027-02-01'));
+        $day = collect($month['days'])->firstWhere('date', '2027-02-03');
+
+        $this->assertSame(1, $day['count']);
+        $this->assertStringContainsString($this->employee->full_name, $day['people'][0]);
+        $this->assertCount(12, app(LeaveCalendar::class)->year(2027));
+
+        $admin = User::factory()->create(['is_active' => true]);
+        $admin->assignRole('admin');
+
+        $this->actingAs($admin)->get('/admin/leave-calendar')->assertOk();
     }
 
     public function test_the_leave_pages_open_for_an_admin(): void

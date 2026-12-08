@@ -8,16 +8,19 @@ use App\Models\LeaveType;
 use App\Models\PointClaim;
 use App\Models\PointsLedgerEntry;
 use App\Models\PointsTask;
+use App\Models\PointsUnmatched;
 use App\Models\RewardRule;
 use App\Models\Site;
 use App\Models\TireOwner;
 use App\Models\TireReturn;
 use App\Models\User;
 use App\Services\LeaveLedger;
+use App\Services\PointsDashboard;
 use App\Services\PointsService;
 use App\Services\RewardService;
 use App\Services\TireReturnPoints;
 use App\Services\TireStock;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -42,6 +45,7 @@ class PointsAndRewardsTest extends TestCase
         $this->recorder = User::factory()->create(['is_active' => true]);
         $this->employee = Employee::factory()->create(['status' => EmployeeStatus::Active, 'user_id' => $this->recorder->getKey()]);
         $this->tireTask = PointsTask::query()->where('source', 'tire_return')->firstOrFail();
+        $this->tireTask->update(['points' => 1]);
     }
 
     /** Creates a tire return through the real tire stock service, the way the app does. */
@@ -105,6 +109,49 @@ class PointsAndRewardsTest extends TestCase
 
         $this->assertSame(0, app(PointsService::class)->balance($this->employee));
         $this->assertDatabaseHas('points_ledger_entries', ['idempotency_key' => 'reverse:tire_return:'.$return->getKey()]);
+    }
+
+    public function test_a_tire_task_worth_zero_records_nothing_until_the_manager_sets_a_value(): void
+    {
+        $this->tireTask->update(['points' => 0]);
+        $return = $this->tireReturn($this->recorder);
+
+        $this->assertDatabaseMissing('points_ledger_entries', ['idempotency_key' => 'tire_return:'.$return->getKey()]);
+
+        $this->tireTask->update(['points' => 2]);
+        app(TireReturnPoints::class)->syncAll();
+
+        $this->assertDatabaseHas('points_ledger_entries', ['idempotency_key' => 'tire_return:'.$return->getKey(), 'points' => 2]);
+    }
+
+    public function test_a_supervisor_assigns_an_unmatched_return_to_an_employee_once(): void
+    {
+        $stranger = User::factory()->create(['is_active' => true]);
+        $return = $this->tireReturn($stranger);
+        $unmatched = PointsUnmatched::query()->where('source_id', $return->getKey())->firstOrFail();
+
+        app(TireReturnPoints::class)->assign($unmatched, $this->employee, $this->recorder);
+
+        $unmatched->refresh();
+        $this->assertSame(PointsUnmatched::STATUS_RESOLVED, $unmatched->status);
+        $this->assertSame(1, PointsLedgerEntry::query()->where('idempotency_key', 'tire_return:'.$return->getKey())->count());
+
+        $this->expectException(ValidationException::class);
+
+        app(TireReturnPoints::class)->assign($unmatched, $this->employee, $this->recorder);
+    }
+
+    public function test_a_rejected_unmatched_return_cannot_be_assigned_later(): void
+    {
+        $stranger = User::factory()->create(['is_active' => true]);
+        $return = $this->tireReturn($stranger);
+        $unmatched = PointsUnmatched::query()->where('source_id', $return->getKey())->firstOrFail();
+
+        app(TireReturnPoints::class)->reject($unmatched, $this->recorder, 'مكرر');
+
+        $this->expectException(ValidationException::class);
+
+        app(TireReturnPoints::class)->assign($unmatched->refresh(), $this->employee, $this->recorder);
     }
 
     public function test_the_ledger_cannot_be_edited_or_deleted(): void
@@ -171,6 +218,28 @@ class PointsAndRewardsTest extends TestCase
         $this->expectException(ValidationException::class);
 
         app(PointsService::class)->reject($entry, $manager, '');
+    }
+
+    public function test_the_dashboard_counts_only_approved_points_and_the_unmatched_and_dashboard_pages_open(): void
+    {
+        $admin = User::factory()->create(['is_active' => true]);
+        $admin->assignRole('admin');
+
+        app(PointsService::class)->manual([$this->employee], $this->tireTask, CarbonImmutable::parse('2027-01-04'), 'اختبار', $admin);
+        $pending = PointsLedgerEntry::query()->where('employee_id', $this->employee->getKey())->firstOrFail();
+
+        $dashboard = app(PointsDashboard::class)->build(CarbonImmutable::parse('2027-01-10'));
+        $this->assertSame(0, $dashboard['summary']['balance']);
+        $this->assertSame(1, $dashboard['summary']['earningsWaiting']);
+
+        app(PointsService::class)->approve($pending, $admin);
+
+        $dashboard = app(PointsDashboard::class)->build(CarbonImmutable::parse('2027-01-10'));
+        $this->assertSame(1, $dashboard['summary']['balance']);
+        $this->assertSame($this->employee->full_name, $dashboard['top'][0]['name']);
+
+        $this->actingAs($admin)->get('/admin/points-dashboard')->assertOk();
+        $this->actingAs($admin)->get('/admin/points-unmatched')->assertOk();
     }
 
     public function test_the_points_and_reward_pages_open_for_an_admin(): void

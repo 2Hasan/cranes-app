@@ -10,6 +10,7 @@ use App\Models\RosterEntry;
 use App\Models\RosterVersion;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -59,12 +60,15 @@ class CallSigns
         $worked = $this->workedSigns($groupId, $version);
         $pins = EmployeeCallSignPin::query()->where('enabled', true)->pluck('call_sign_id', 'employee_id');
         $perEmployee = $this->settings->get('call_sign_mode') !== 'group';
+        $avoidClashes = (bool) $this->settings->get('call_sign_duplicate_rule');
 
         $cursor = [];
+        $busy = [];
 
         foreach ($entries as $entry) {
             $key = $perEmployee ? $entry->employee_id : $groupId;
             $dateKey = $entry->employee_id.'|'.$entry->work_date->toDateString();
+            $window = [CarbonImmutable::instance($entry->starts_at), CarbonImmutable::instance($entry->ends_at)];
 
             if (! array_key_exists($key, $cursor)) {
                 $cursor[$key] = $this->lastIndex($groupId, $ids, $perEmployee ? $entry->employee_id : null);
@@ -77,21 +81,57 @@ class CallSigns
                     $cursor[$key] = $position;
                 }
 
+                $this->occupy($busy, $worked[$dateKey], $window);
                 $entry->update(['call_sign_id' => $worked[$dateKey]]);
 
                 continue;
             }
 
             if ($pins->has($entry->employee_id)) {
+                $this->occupy($busy, $pins[$entry->employee_id], $window);
                 $entry->update(['call_sign_id' => $pins[$entry->employee_id]]);
 
                 continue;
             }
 
-            $cursor[$key] = ($cursor[$key] + 1) % count($ids);
+            // Walks the rotation to the next sign that is free at that time. When every sign clashes
+            // (more shifts than signs at once), the rotation's next sign is used and the clash is left visible.
+            $tries = count($ids);
 
-            $entry->update(['call_sign_id' => $ids[$cursor[$key]]]);
+            do {
+                $cursor[$key] = ($cursor[$key] + 1) % count($ids);
+                $candidate = $ids[$cursor[$key]];
+                $clash = $avoidClashes && $this->clashes($busy, $candidate, $window);
+                $tries--;
+            } while ($clash && $tries > 0);
+
+            $this->occupy($busy, $candidate, $window);
+            $entry->update(['call_sign_id' => $candidate]);
         }
+    }
+
+    /**
+     * @param  array<int, list<array{0: CarbonImmutable, 1: CarbonImmutable}>>  $busy
+     * @param  array{0: CarbonImmutable, 1: CarbonImmutable}  $window
+     */
+    private function occupy(array &$busy, int $callSignId, array $window): void
+    {
+        $busy[$callSignId][] = $window;
+    }
+
+    /**
+     * @param  array<int, list<array{0: CarbonImmutable, 1: CarbonImmutable}>>  $busy
+     * @param  array{0: CarbonImmutable, 1: CarbonImmutable}  $window
+     */
+    private function clashes(array $busy, int $callSignId, array $window): bool
+    {
+        foreach ($busy[$callSignId] ?? [] as [$start, $end]) {
+            if ($start->lt($window[1]) && $end->gt($window[0])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -122,14 +162,19 @@ class CallSigns
                 continue;
             }
 
-            CallSignUsage::query()->create([
-                'roster_entry_id' => $entry->getKey(),
-                'employee_id' => $entry->employee_id,
-                'call_sign_id' => $entry->call_sign_id,
-                'work_group_id' => $groupId,
-                'work_date' => $entry->work_date->toDateString(),
-                'committed_at' => $now,
-            ]);
+            try {
+                CallSignUsage::query()->create([
+                    'roster_entry_id' => $entry->getKey(),
+                    'employee_id' => $entry->employee_id,
+                    'call_sign_id' => $entry->call_sign_id,
+                    'work_group_id' => $groupId,
+                    'work_date' => $entry->work_date->toDateString(),
+                    'committed_at' => $now,
+                ]);
+            } catch (QueryException) {
+                // Another run committed this shift first. The unique index keeps it counted once.
+                continue;
+            }
 
             $counted++;
         }

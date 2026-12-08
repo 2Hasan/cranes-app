@@ -3,15 +3,17 @@
 namespace Tests\Feature;
 
 use App\Enums\EmployeeStatus;
+use App\Exports\EmployeeReportExport;
 use App\Exports\HrReportExport;
-use App\Models\CallSign;
 use App\Models\Employee;
 use App\Models\ShiftType;
 use App\Models\User;
 use App\Models\WorkGroup;
 use App\Services\DailySheet;
 use App\Services\DailySheetPdf;
+use App\Services\EmployeeReport;
 use App\Services\GroupMembership;
+use App\Services\HrReportPdf;
 use App\Services\PatternAssignments;
 use App\Services\RosterGenerator;
 use Carbon\CarbonImmutable;
@@ -77,10 +79,73 @@ class WorkforceReportsTest extends TestCase
         $this->assertSame('الرقم الوظيفي', $export->array()[0][0]);
     }
 
+    public function test_the_employee_report_summarises_the_period_and_opens_on_screen_and_in_excel(): void
+    {
+        $admin = User::factory()->create(['is_active' => true]);
+        $admin->assignRole('admin');
+
+        $group = WorkGroup::factory()->create(['name' => 'المجموعة أ']);
+        $day = ShiftType::query()->where('code', 'day')->firstOrFail();
+        $pattern = app(PatternAssignments::class)->savePattern(null, 'يومي', [
+            ['shift_type_id' => $day->getKey(), 'off_label' => null],
+        ]);
+        app(PatternAssignments::class)->assignGroup(
+            $group,
+            $pattern->versions()->firstOrFail(),
+            CarbonImmutable::parse(self::START),
+            CarbonImmutable::parse(self::START),
+        );
+
+        $employee = Employee::factory()->create(['full_name' => 'سعد النهاري', 'status' => EmployeeStatus::Active]);
+        app(GroupMembership::class)->assign($employee, $group, CarbonImmutable::parse(self::START));
+        app(RosterGenerator::class)->generate($group, CarbonImmutable::parse(self::START), CarbonImmutable::parse(self::START)->addDays(6), $admin);
+
+        $report = app(EmployeeReport::class)->build($employee, CarbonImmutable::parse(self::START), CarbonImmutable::parse(self::START)->addDays(6));
+
+        $this->assertSame(7, $report['summary']['workDays']);
+        $this->assertSame(7, $report['summary']['shifts']);
+        $this->assertGreaterThan(0, $report['summary']['workHours']);
+        $this->assertSame('سعد النهاري', $report['employee']['name']);
+
+        $export = (new EmployeeReportExport($employee, CarbonImmutable::parse(self::START), CarbonImmutable::parse(self::START)->addDays(6)))->array();
+        $this->assertSame('سعد النهاري', $export[1][1]);
+
+        $this->actingAs($admin)->get('/admin/employee-report')->assertOk();
+    }
+
+    public function test_the_hr_report_has_the_call_sign_and_the_leave_days_columns(): void
+    {
+        $header = (new HrReportExport(CarbonImmutable::parse('2027-01-01'), CarbonImmutable::parse('2027-01-31')))->array()[0];
+
+        $this->assertContains('النداء اللاسلكي', $header);
+        $this->assertContains('أيام الإجازة', $header);
+    }
+
+    public function test_the_roster_grid_lists_each_employee_with_a_cell_per_day(): void
+    {
+        $html = view('filament.rosters.grid', [
+            'dates' => ['2027-01-04', '2027-01-05'],
+            'rows' => [['name' => 'سعد النهاري', 'number' => '1001', 'cells' => ['نهار', 'راحة']]],
+        ])->render();
+
+        $this->assertStringContainsString('سعد النهاري', $html);
+        $this->assertStringContainsString('راحة', $html);
+    }
+
+    public function test_the_hr_report_pdf_is_produced_and_the_export_action_is_reachable(): void
+    {
+        $pdf = app(HrReportPdf::class)->render(CarbonImmutable::parse('2027-01-01'), CarbonImmutable::parse('2027-01-31'));
+
+        $this->assertStringStartsWith('%PDF', $pdf);
+
+        $admin = User::factory()->create(['is_active' => true]);
+        $admin->assignRole('admin');
+
+        $this->actingAs($admin)->get('/admin/hr-report-page')->assertOk();
+    }
+
     public function test_the_workforce_overview_widget_renders_for_a_supervisor(): void
     {
-        $this->assertNotNull(CallSign::query()->where('code', 'س1')->first());
-
         $supervisor = User::factory()->create(['is_active' => true]);
         $supervisor->assignRole('supervisor');
 

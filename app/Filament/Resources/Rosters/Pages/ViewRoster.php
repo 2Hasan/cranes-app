@@ -39,6 +39,19 @@ class ViewRoster extends ViewRecord
                         ? ['findings' => [], 'understaffed' => []]
                         : app(RosterChecker::class)->check($record->latestVersion()),
                 )),
+            Action::make('grid')
+                ->label('الشبكة')
+                ->color('gray')
+                ->modalHeading('الجدول كشبكة')
+                ->modalWidth('full')
+                ->modalSubmitAction(false)
+                ->modalCancelActionLabel('إغلاق')
+                ->modalContent(fn (Roster $record) => view(
+                    'filament.rosters.grid',
+                    $record->latestVersion() === null
+                        ? ['dates' => [], 'rows' => []]
+                        : app(RosterGrid::class)->build($record->latestVersion()),
+                )),
             Action::make('approve')
                 ->label('اعتماد الجدول')
                 ->color('success')

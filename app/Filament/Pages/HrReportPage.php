@@ -4,6 +4,7 @@ namespace App\Filament\Pages;
 
 use App\Exports\HrReportExport;
 use App\Services\HrReport;
+use App\Services\HrReportPdf;
 use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
@@ -59,6 +60,17 @@ class HrReportPage extends Page
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('pdf')
+                ->label('تصدير PDF')
+                ->icon('heroicon-o-document-arrow-down')
+                ->action(fn () => response(
+                    app(HrReportPdf::class)->render($this->from(), $this->to()),
+                    200,
+                    [
+                        'Content-Type' => 'application/pdf',
+                        'Content-Disposition' => 'attachment; filename="hr-report-'.$this->from()->toDateString().'.pdf"',
+                    ],
+                )),
             Action::make('excel')
                 ->label('تصدير Excel')
                 ->icon('heroicon-o-arrow-down-tray')

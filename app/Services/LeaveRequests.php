@@ -36,8 +36,18 @@ class LeaveRequests
         ?string $notes,
         ?User $by = null,
         array $attachments = [],
+        ?float $hours = null,
     ): LeaveRequest {
-        if ($endsOn->lt($startsOn)) {
+        $isHourly = $type->unit === 'hours';
+
+        if ($isHourly) {
+            if ($hours === null || $hours <= 0 || $hours > 24) {
+                throw ValidationException::withMessages(['hours' => 'عدد الساعات يجب أن يكون بين 0.5 و24.']);
+            }
+
+            // An hourly leave is for one day. Its hours are recorded; the shift is marked on the roster as before (D-016).
+            $endsOn = $startsOn;
+        } elseif ($endsOn->lt($startsOn)) {
             throw ValidationException::withMessages(['ends_on' => 'تاريخ النهاية قبل تاريخ البداية.']);
         }
 
@@ -55,13 +65,14 @@ class LeaveRequests
             throw ValidationException::withMessages(['attachments' => 'هذا النوع من الإجازات يحتاج مستنداً مرفقاً.']);
         }
 
-        return DB::transaction(function () use ($employee, $type, $startsOn, $endsOn, $notes, $by, $attachments): LeaveRequest {
+        return DB::transaction(function () use ($employee, $type, $startsOn, $endsOn, $notes, $by, $attachments, $isHourly, $hours): LeaveRequest {
             $request = LeaveRequest::query()->create([
                 'employee_id' => $employee->getKey(),
                 'leave_type_id' => $type->getKey(),
                 'starts_on' => $startsOn->toDateString(),
                 'ends_on' => $endsOn->toDateString(),
-                'days' => $this->workingDays($employee, $startsOn, $endsOn),
+                'days' => $isHourly ? 0 : $this->workingDays($employee, $startsOn, $endsOn),
+                'hours' => $isHourly ? round((float) $hours, 2) : null,
                 'status' => LeaveRequest::STATUS_REQUESTED,
                 'notes' => $notes,
                 'submitted_by' => $by?->getKey(),
@@ -96,7 +107,7 @@ class LeaveRequests
 
         $type = $request->leaveType;
 
-        if ($type->has_balance && $this->ledger->balance($request->employee, $type) < $request->days) {
+        if ($type->has_balance && $request->days > 0 && $this->ledger->balance($request->employee, $type) < $request->days) {
             throw ValidationException::withMessages(['days' => 'رصيد الإجازة لا يكفي لهذا الطلب.']);
         }
 
@@ -116,7 +127,7 @@ class LeaveRequests
                 'exception_reason' => $exceptionReason,
             ]);
 
-            if ($type->has_balance) {
+            if ($type->has_balance && $request->days > 0) {
                 $this->ledger->post(
                     employee: $request->employee,
                     type: $type,
@@ -190,7 +201,7 @@ class LeaveRequests
             if ($wasApproved) {
                 $this->roster->release($request, $by);
 
-                if ($request->leaveType->has_balance) {
+                if ($request->leaveType->has_balance && $request->days > 0) {
                     $this->ledger->post(
                         employee: $request->employee,
                         type: $request->leaveType,

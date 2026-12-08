@@ -1,0 +1,5 @@
+@import '../../../../vendor/filament/filament/resources/css/theme.css';
+
+/* Tailwind must also see the classes used in the employee panel's pages and views. */
+@source '../../../../app/Filament';
+@source '../../../../resources/views/filament';

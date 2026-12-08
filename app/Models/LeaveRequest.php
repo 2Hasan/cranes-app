@@ -27,6 +27,7 @@ class LeaveRequest extends Model
         'starts_on',
         'ends_on',
         'days',
+        'hours',
         'status',
         'notes',
         'submitted_by',
@@ -44,6 +45,7 @@ class LeaveRequest extends Model
             'ends_on' => 'date',
             'decided_at' => 'datetime',
             'days' => 'integer',
+            'hours' => 'decimal:2',
         ];
     }
 

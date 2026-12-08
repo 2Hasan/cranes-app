@@ -3,6 +3,7 @@
 use App\Http\Controllers\AllCranesReportController;
 use App\Http\Controllers\CranePlateController;
 use App\Http\Controllers\CraneReportController;
+use App\Http\Controllers\LeaveAttachmentController;
 use App\Http\Controllers\PushSubscriptionController;
 use App\Http\Controllers\TireReportController;
 use Illuminate\Support\Facades\Route;
@@ -34,3 +35,7 @@ Route::get('/cranes/{code}/plate.svg', CranePlateController::class)
 Route::get('/tires/report', TireReportController::class)
     ->middleware('auth')
     ->name('tires.report');
+
+Route::get('/leave-attachments/{attachment}', [LeaveAttachmentController::class, 'download'])
+    ->middleware('auth')
+    ->name('leave-attachments.download');

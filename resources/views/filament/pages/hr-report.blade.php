@@ -12,7 +12,9 @@
                     <th class="px-2 py-1 text-right">الإدارة</th>
                     <th class="px-2 py-1 text-right">المجموعة</th>
                     <th class="px-2 py-1 text-right">الدوام</th>
+                    <th class="px-2 py-1 text-right">النداء اللاسلكي</th>
                     <th class="px-2 py-1 text-right">النوبات</th>
+                    <th class="px-2 py-1 text-right">أيام الإجازة</th>
                     <th class="px-2 py-1 text-right">الإضافي (ساعات)</th>
                     <th class="px-2 py-1 text-right">رصيد السنوية</th>
                 </tr>
@@ -26,7 +28,9 @@
                         <td class="px-2 py-1">{{ $row['department'] }}</td>
                         <td class="px-2 py-1">{{ $row['group'] }}</td>
                         <td class="px-2 py-1">{{ $row['work_type'] }}</td>
+                        <td class="px-2 py-1">{{ $row['call_sign'] }}</td>
                         <td class="px-2 py-1" dir="ltr">{{ $row['shifts'] }}</td>
+                        <td class="px-2 py-1" dir="ltr">{{ $row['leave_days'] }}</td>
                         <td class="px-2 py-1" dir="ltr">{{ $row['overtime_hours'] }}</td>
                         <td class="px-2 py-1" dir="ltr">{{ $row['annual_balance'] }}</td>
                     </tr>

@@ -9,6 +9,9 @@ use App\Models\Employee;
 use App\Models\EmployeeGroupAssignment;
 use App\Models\LeaveRequest;
 use App\Models\PointsLedgerEntry;
+use App\Models\RosterEntry;
+use App\Models\RosterVersion;
+use App\Models\ShiftType;
 use Carbon\CarbonImmutable;
 use Filament\Widgets\StatsOverviewWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
@@ -59,6 +62,28 @@ class WorkforceOverview extends StatsOverviewWidget
             Stat::make('في إجازة الآن', $onLeaveIds->unique()->count()),
             Stat::make('طلبات بانتظار الاعتماد', $pendingApprovals),
             Stat::make('ساعات العمل الإضافي هذا الشهر', number_format($overtimeThisMonth, 2)),
+            ...$this->availablePerShift($date),
         ];
+    }
+
+    /**
+     * Scheduled people per shift today, from the approved rosters. Someone on leave is not scheduled, so they
+     * are not counted.
+     *
+     * @return list<Stat>
+     */
+    private function availablePerShift(string $date): array
+    {
+        return ShiftType::query()
+            ->orderBy('id')
+            ->get()
+            ->map(fn (ShiftType $shift): Stat => Stat::make('نوبة '.$shift->name, RosterEntry::query()
+                ->where('shift_type_id', $shift->getKey())
+                ->whereDate('work_date', $date)
+                ->where('status', RosterEntry::STATUS_SCHEDULED)
+                ->whereHas('version', fn ($versions) => $versions->where('status', RosterVersion::STATUS_APPROVED))
+                ->count())
+                ->description('متاح اليوم من الجدول المعتمد'))
+            ->all();
     }
 }

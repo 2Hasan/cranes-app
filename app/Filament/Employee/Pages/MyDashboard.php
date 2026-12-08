@@ -9,10 +9,13 @@ use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\View\View;
 use Illuminate\Validation\ValidationException;
@@ -55,20 +58,47 @@ class MyDashboard extends Page
                     Select::make('leave_type_id')
                         ->label('نوع الإجازة')
                         ->options(fn (): array => LeaveType::query()->where('is_active', true)->pluck('name', 'id')->all())
+                        ->live()
                         ->required(),
                     DatePicker::make('starts_on')->label('من')->native(false)->required(),
-                    DatePicker::make('ends_on')->label('إلى')->native(false)->required(),
+                    DatePicker::make('ends_on')
+                        ->label('إلى')
+                        ->native(false)
+                        ->visible(fn (Get $get): bool => ! self::isHourly($get('leave_type_id')))
+                        ->required(fn (Get $get): bool => ! self::isHourly($get('leave_type_id'))),
+                    TextInput::make('hours')
+                        ->label('عدد الساعات')
+                        ->numeric()
+                        ->minValue(0.5)
+                        ->maxValue(24)
+                        ->step(0.5)
+                        ->visible(fn (Get $get): bool => self::isHourly($get('leave_type_id')))
+                        ->required(fn (Get $get): bool => self::isHourly($get('leave_type_id'))),
                     Textarea::make('notes')->label('ملاحظات')->maxLength(1000),
+                    FileUpload::make('attachments')
+                        ->label('مستندات (مثل التقرير الطبي)')
+                        ->multiple()
+                        ->disk('local')
+                        ->directory('leave-attachments')
+                        ->visibility('private')
+                        ->maxSize(5120),
                 ])
                 ->action(function (array $data): void {
+                    $attachments = collect($data['attachments'] ?? [])
+                        ->map(fn (string $path): array => ['path' => $path, 'name' => basename($path)])
+                        ->values()
+                        ->all();
+
                     try {
                         app(LeaveRequests::class)->submit(
                             auth()->user()->employee,
                             LeaveType::query()->findOrFail($data['leave_type_id']),
                             CarbonImmutable::parse($data['starts_on']),
-                            CarbonImmutable::parse($data['ends_on']),
+                            CarbonImmutable::parse($data['ends_on'] ?? $data['starts_on']),
                             $data['notes'] ?? null,
                             auth()->user(),
+                            $attachments,
+                            isset($data['hours']) ? (float) $data['hours'] : null,
                         );
                     } catch (ValidationException $exception) {
                         Notification::make()->title('لم يُقدَّم الطلب')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
@@ -79,5 +109,12 @@ class MyDashboard extends Page
                     Notification::make()->title('تم تقديم طلب الإجازة')->success()->send();
                 }),
         ];
+    }
+
+    /** An hourly leave type is one measured in hours; its request has no end date. */
+    private static function isHourly(mixed $leaveTypeId): bool
+    {
+        return $leaveTypeId !== null
+            && LeaveType::query()->whereKey($leaveTypeId)->where('unit', 'hours')->exists();
     }
 }

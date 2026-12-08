@@ -33,6 +33,7 @@ class AdminPanelProvider extends PanelProvider
             ->passwordReset(resetAction: SetInitialPassword::class)
             ->brandName('متابعة الرافعات')
             ->font('Tajawal')
+            ->viteTheme('resources/css/filament/admin/theme.css')
             ->colors([
                 'primary' => Color::Teal,
             ])

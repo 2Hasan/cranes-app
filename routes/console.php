@@ -1,6 +1,7 @@
 <?php
 
 use App\Services\CallSigns;
+use App\Services\LeaveLedger;
 use App\Services\LeaveRequests;
 use App\Services\MaintenanceAlerts;
 use App\Services\TireReturnPoints;
@@ -37,6 +38,15 @@ Artisan::command('leave:mark-taken', function (LeaveRequests $leaves) {
 })->purpose('Mark approved leaves whose last day has passed as taken');
 
 Schedule::command('leave:mark-taken')->dailyAt('00:30');
+
+Artisan::command('leave:accrue-annual', function (LeaveLedger $ledger) {
+    $credited = $ledger->accrueYearForAll((int) now()->year);
+
+    $this->info("Annual leave credited to {$credited} employee(s).");
+})->purpose('Credit each active employee the annual leave of the current year, once');
+
+// Early in the day, so the year's entitlement is in place before the day's leave decisions.
+Schedule::command('leave:accrue-annual')->dailyAt('00:20');
 
 Artisan::command('points:sync-tire-returns', function (TireReturnPoints $points) {
     $processed = $points->syncAll();

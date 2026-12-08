@@ -130,6 +130,73 @@ class RosterGenerator
     }
 
     /**
+     * Builds drafts only for the days of the period that no roster of the group covers yet. Days that already
+     * have a roster (draft or approved) are left alone, so nothing is planned twice.
+     *
+     * @return list<Roster>
+     */
+    public function fillMissing(WorkGroup $group, CarbonImmutable $from, CarbonImmutable $to, ?User $by = null): array
+    {
+        if ($to->lt($from)) {
+            throw ValidationException::withMessages(['period_end' => 'تاريخ النهاية قبل تاريخ البداية.']);
+        }
+
+        $coveredDays = [];
+
+        $existing = Roster::query()
+            ->where('work_group_id', $group->getKey())
+            ->whereDate('period_start', '<=', $to->toDateString())
+            ->whereDate('period_end', '>=', $from->toDateString())
+            ->get(['period_start', 'period_end']);
+
+        foreach ($existing as $roster) {
+            $start = CarbonImmutable::instance($roster->period_start)->max($from);
+            $end = CarbonImmutable::instance($roster->period_end)->min($to);
+
+            for ($day = $start; $day->lte($end); $day = $day->addDay()) {
+                $coveredDays[$day->toDateString()] = true;
+            }
+        }
+
+        $gaps = [];
+        $gapStart = null;
+
+        for ($day = $from; $day->lte($to); $day = $day->addDay()) {
+            if (isset($coveredDays[$day->toDateString()])) {
+                if ($gapStart !== null) {
+                    $gaps[] = [$gapStart, $day->subDay()];
+                    $gapStart = null;
+                }
+
+                continue;
+            }
+
+            $gapStart ??= $day;
+        }
+
+        if ($gapStart !== null) {
+            $gaps[] = [$gapStart, $to];
+        }
+
+        if ($gaps === []) {
+            throw ValidationException::withMessages(['period_start' => 'كل أيام هذه الفترة لها جدول بالفعل.']);
+        }
+
+        return DB::transaction(function () use ($group, $gaps, $by): array {
+            $rosters = [];
+
+            foreach ($gaps as [$gapFrom, $gapTo]) {
+                for ($chunk = $gapFrom; $chunk->lte($gapTo); $chunk = $chunk->addDays(self::MAX_DAYS)) {
+                    $chunkTo = $chunk->addDays(self::MAX_DAYS - 1)->min($gapTo);
+                    $rosters[] = $this->generate($group, $chunk, $chunkTo, $by);
+                }
+            }
+
+            return $rosters;
+        });
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function row(RosterVersion $version, int $employeeId, CarbonImmutable $day, $step): array

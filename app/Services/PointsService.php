@@ -171,23 +171,28 @@ class PointsService
             return null;
         }
 
-        if ($this->balance($employee) < $points) {
-            throw ValidationException::withMessages(['points' => 'الرصيد لا يكفي لهذه المكافأة.']);
-        }
+        return DB::transaction(function () use ($employee, $points, $key, $by, $reason): ?PointsLedgerEntry {
+            // The row lock makes two claims of the same employee run one after the other, so the balance check holds.
+            Employee::query()->whereKey($employee->getKey())->lockForUpdate()->firstOrFail();
 
-        return PointsLedgerEntry::query()->create([
-            'employee_id' => $employee->getKey(),
-            'kind' => PointsLedgerEntry::KIND_REDEEM,
-            'points' => -$points,
-            'idempotency_key' => $key,
-            'operation_date' => now()->toDateString(),
-            'status' => PointsLedgerEntry::STATUS_APPROVED,
-            'approved_by' => $by->getKey(),
-            'approved_at' => now(),
-            'note' => $reason,
-            'created_by' => $by->getKey(),
-            'created_at' => now(),
-        ]);
+            if ($this->balance($employee) < $points) {
+                throw ValidationException::withMessages(['points' => 'الرصيد لا يكفي لهذه المكافأة.']);
+            }
+
+            return PointsLedgerEntry::query()->create([
+                'employee_id' => $employee->getKey(),
+                'kind' => PointsLedgerEntry::KIND_REDEEM,
+                'points' => -$points,
+                'idempotency_key' => $key,
+                'operation_date' => now()->toDateString(),
+                'status' => PointsLedgerEntry::STATUS_APPROVED,
+                'approved_by' => $by->getKey(),
+                'approved_at' => now(),
+                'note' => $reason,
+                'created_by' => $by->getKey(),
+                'created_at' => now(),
+            ]);
+        });
     }
 
     /** Available points: approved entries of every kind, signed. */

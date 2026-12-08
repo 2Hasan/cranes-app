@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\EmployeeStatus;
 use App\Models\Employee;
 use App\Models\LeaveLedgerEntry;
 use App\Models\LeaveType;
@@ -26,21 +27,71 @@ class LeaveLedger
     }
 
     /**
-     * Credits the year's annual entitlement once per employee, type and year.
+     * Credits the year's annual entitlement once per employee, type and year. Before crediting, the balance
+     * above the carry-over cap expires, so only the cap carries into the new year.
      */
     public function accrueAnnual(Employee $employee, LeaveType $type, int $year, ?User $by = null): ?LeaveLedgerEntry
     {
-        $days = (int) $this->settings->get('annual_leave_days');
+        $accrualKey = "accrual:{$employee->getKey()}:{$type->getKey()}:{$year}";
 
-        return $this->post(
-            employee: $employee,
-            type: $type,
-            kind: LeaveLedgerEntry::KIND_ACCRUAL,
-            amount: $days,
-            key: "accrual:{$employee->getKey()}:{$type->getKey()}:{$year}",
-            reason: "استحقاق سنة {$year}",
-            by: $by,
-        );
+        if (LeaveLedgerEntry::query()->where('idempotency_key', $accrualKey)->exists()) {
+            return null;
+        }
+
+        return DB::transaction(function () use ($employee, $type, $year, $by, $accrualKey): LeaveLedgerEntry {
+            $cap = (int) $this->settings->get('leave_carry_over_cap_days');
+            $excess = $this->balance($employee, $type) - $cap;
+
+            if ($excess > 0) {
+                $this->post(
+                    employee: $employee,
+                    type: $type,
+                    kind: LeaveLedgerEntry::KIND_EXPIRY,
+                    amount: -$excess,
+                    key: "expiry:{$employee->getKey()}:{$type->getKey()}:{$year}",
+                    reason: "انتهاء الرصيد فوق سقف الترحيل ({$cap} يوم)",
+                    by: $by,
+                );
+            }
+
+            return $this->post(
+                employee: $employee,
+                type: $type,
+                kind: LeaveLedgerEntry::KIND_ACCRUAL,
+                amount: (int) $this->settings->get('annual_leave_days'),
+                key: $accrualKey,
+                reason: "استحقاق سنة {$year}",
+                by: $by,
+            );
+        });
+    }
+
+    /**
+     * Credits the annual entitlement of the year to every active employee. Returns how many were credited.
+     * Safe to run again: an employee already credited for the year is skipped.
+     */
+    public function accrueYearForAll(int $year, ?User $by = null): int
+    {
+        $type = LeaveType::query()->where('code', 'annual')->where('is_active', true)->first();
+
+        if ($type === null) {
+            return 0;
+        }
+
+        $credited = 0;
+
+        Employee::query()
+            ->where('status', EmployeeStatus::Active)
+            ->orderBy('id')
+            ->chunkById(200, function ($employees) use ($type, $year, $by, &$credited): void {
+                foreach ($employees as $employee) {
+                    if ($this->accrueAnnual($employee, $type, $year, $by) !== null) {
+                        $credited++;
+                    }
+                }
+            });
+
+        return $credited;
     }
 
     /**

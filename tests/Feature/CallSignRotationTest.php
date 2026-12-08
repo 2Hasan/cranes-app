@@ -49,9 +49,9 @@ class CallSignRotationTest extends TestCase
         parent::setUp();
 
         $this->user = User::factory()->create(['is_active' => true]);
-        $this->s1 = CallSign::query()->where('code', 'س1')->firstOrFail();
-        $this->sh2 = CallSign::query()->where('code', 'ش2')->firstOrFail();
-        $this->s4 = CallSign::query()->where('code', 'س4')->firstOrFail();
+        $this->s1 = CallSign::query()->create(['code' => 'س1', 'sort_order' => 1, 'is_active' => true]);
+        $this->sh2 = CallSign::query()->create(['code' => 'ش2', 'sort_order' => 2, 'is_active' => true]);
+        $this->s4 = CallSign::query()->create(['code' => 'س4', 'sort_order' => 3, 'is_active' => true]);
 
         $this->group = WorkGroup::factory()->create(['name' => 'المجموعة أ']);
 
@@ -192,6 +192,24 @@ class CallSignRotationTest extends TestCase
         $this->expectException(ValidationException::class);
 
         app(CallSigns::class)->setManual($theirs, $this->s1, $this->user, 'تغيير يدوي');
+    }
+
+    public function test_the_planner_gives_two_overlapping_shifts_different_signs_when_the_duplicate_rule_is_on(): void
+    {
+        $other = Employee::factory()->create(['status' => EmployeeStatus::Active]);
+        app(GroupMembership::class)->assign($other, $this->group, CarbonImmutable::parse(self::START));
+
+        $version = $this->draft()->latestVersion();
+
+        $signsOnFirstDay = RosterEntry::query()
+            ->where('roster_version_id', $version->getKey())
+            ->working()
+            ->whereDate('work_date', self::START)
+            ->pluck('call_sign_id')
+            ->all();
+
+        $this->assertCount(2, $signsOnFirstDay);
+        $this->assertCount(2, array_unique($signsOnFirstDay));
     }
 
     public function test_a_manual_change_is_logged_with_its_reason(): void

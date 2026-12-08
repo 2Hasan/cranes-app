@@ -14,8 +14,10 @@ use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
@@ -61,7 +63,11 @@ class LeaveRequestResource extends Resource
                 TextColumn::make('leaveType.name')->label('النوع'),
                 TextColumn::make('starts_on')->label('من')->date('Y-m-d'),
                 TextColumn::make('ends_on')->label('إلى')->date('Y-m-d'),
-                TextColumn::make('days')->label('الأيام')->numeric(),
+                TextColumn::make('days')
+                    ->label('المدة')
+                    ->formatStateUsing(fn ($state, LeaveRequest $record): string => $record->hours !== null
+                        ? rtrim(rtrim(number_format((float) $record->hours, 2), '0'), '.').' ساعة'
+                        : $state.' يوم'),
                 TextColumn::make('status')
                     ->label('الحالة')
                     ->badge()
@@ -92,9 +98,22 @@ class LeaveRequestResource extends Resource
                         Select::make('leave_type_id')
                             ->label('نوع الإجازة')
                             ->options(fn (): array => LeaveType::query()->where('is_active', true)->orderBy('name')->pluck('name', 'id')->all())
+                            ->live()
                             ->required(),
                         DatePicker::make('starts_on')->label('من')->native(false)->required(),
-                        DatePicker::make('ends_on')->label('إلى')->native(false)->required(),
+                        DatePicker::make('ends_on')
+                            ->label('إلى')
+                            ->native(false)
+                            ->visible(fn (Get $get): bool => ! self::isHourly($get('leave_type_id')))
+                            ->required(fn (Get $get): bool => ! self::isHourly($get('leave_type_id'))),
+                        TextInput::make('hours')
+                            ->label('عدد الساعات')
+                            ->numeric()
+                            ->minValue(0.5)
+                            ->maxValue(24)
+                            ->step(0.5)
+                            ->visible(fn (Get $get): bool => self::isHourly($get('leave_type_id')))
+                            ->required(fn (Get $get): bool => self::isHourly($get('leave_type_id'))),
                         Textarea::make('notes')->label('ملاحظات')->maxLength(1000),
                         FileUpload::make('attachments')
                             ->label('مستندات (مثل التقرير الطبي)')
@@ -115,10 +134,11 @@ class LeaveRequestResource extends Resource
                                 Employee::query()->findOrFail($data['employee_id']),
                                 LeaveType::query()->findOrFail($data['leave_type_id']),
                                 CarbonImmutable::parse($data['starts_on']),
-                                CarbonImmutable::parse($data['ends_on']),
+                                CarbonImmutable::parse($data['ends_on'] ?? $data['starts_on']),
                                 $data['notes'] ?? null,
                                 auth()->user(),
                                 $attachments,
+                                isset($data['hours']) ? (float) $data['hours'] : null,
                             );
                         } catch (ValidationException $exception) {
                             Notification::make()->title('لم يُقدَّم الطلب')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
@@ -160,7 +180,13 @@ class LeaveRequestResource extends Resource
                         Textarea::make('reason')->label('سبب الرفض')->required()->maxLength(500),
                     ])
                     ->action(function (LeaveRequest $record, array $data): void {
-                        app(LeaveRequestService::class)->reject($record, auth()->user(), $data['reason']);
+                        try {
+                            app(LeaveRequestService::class)->reject($record, auth()->user(), $data['reason']);
+                        } catch (ValidationException $exception) {
+                            Notification::make()->title('لم يُرفض الطلب')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
+
+                            return;
+                        }
 
                         Notification::make()->title('تم رفض الطلب')->success()->send();
                     }),
@@ -183,6 +209,17 @@ class LeaveRequestResource extends Resource
 
                         Notification::make()->title('تم إلغاء الطلب')->success()->send();
                     }),
+                Action::make('attachments')
+                    ->label('المرفقات')
+                    ->color('gray')
+                    ->visible(fn (LeaveRequest $record): bool => $record->attachments()->exists()
+                        && (auth()->user()?->can('leave.approve') ?? false))
+                    ->modalHeading('مرفقات الإجازة')
+                    ->modalContent(fn (LeaveRequest $record) => view('filament.leave-requests.attachments', [
+                        'attachments' => $record->attachments,
+                    ]))
+                    ->modalSubmitAction(false)
+                    ->modalCancelActionLabel('إغلاق'),
             ]);
     }
 
@@ -201,5 +238,12 @@ class LeaveRequestResource extends Resource
     public static function canCreate(): bool
     {
         return false;
+    }
+
+    /** An hourly leave type is one measured in hours; its request has no end date. */
+    private static function isHourly(mixed $leaveTypeId): bool
+    {
+        return $leaveTypeId !== null
+            && LeaveType::query()->whereKey($leaveTypeId)->where('unit', 'hours')->exists();
     }
 }

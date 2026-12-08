@@ -3,9 +3,11 @@
 namespace App\Services;
 
 use App\Enums\EmployeeStatus;
+use App\Models\CallSignUsage;
 use App\Models\CoverAssignment;
 use App\Models\Employee;
 use App\Models\LeaveLedgerEntry;
+use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\RosterEntry;
 use Carbon\CarbonImmutable;
@@ -46,6 +48,20 @@ class HrReport
                     ->where('leave_type_id', $annual->getKey())
                     ->sum('amount');
 
+                $leaveDays = (int) LeaveRequest::query()
+                    ->where('employee_id', $employee->getKey())
+                    ->whereIn('status', [LeaveRequest::STATUS_APPROVED, LeaveRequest::STATUS_TAKEN])
+                    ->overlapping($from, $to)
+                    ->sum('days');
+
+                $callSign = CallSignUsage::query()
+                    ->with('callSign')
+                    ->where('employee_id', $employee->getKey())
+                    ->whereBetween('work_date', [$from->toDateString(), $to->toDateString()])
+                    ->orderByDesc('work_date')
+                    ->orderByDesc('id')
+                    ->first();
+
                 return [
                     'employee_number' => $employee->employee_number,
                     'full_name' => $employee->full_name,
@@ -54,7 +70,9 @@ class HrReport
                     'section' => (string) $employee->section?->name,
                     'group' => (string) $group?->name,
                     'work_type' => $employee->work_type->getLabel(),
+                    'call_sign' => (string) ($callSign?->callSign?->code ?? '—'),
                     'shifts' => $shifts,
+                    'leave_days' => $leaveDays,
                     'overtime_hours' => round($overtime, 2),
                     'annual_balance' => $balance,
                 ];

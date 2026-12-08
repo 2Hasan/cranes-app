@@ -130,6 +130,36 @@ class RosterApprovalAndTransferTest extends TestCase
         $this->assertSame($this->day->getKey(), (int) substr((string) $changes[0]['before'], strlen('shift:')));
     }
 
+    public function test_filling_missing_days_builds_drafts_only_for_the_days_no_roster_covers(): void
+    {
+        $this->draft(4);
+
+        $rosters = app(RosterGenerator::class)->fillMissing(
+            $this->alpha,
+            CarbonImmutable::parse(self::START),
+            CarbonImmutable::parse(self::START)->addDays(9),
+            $this->user,
+        );
+
+        $this->assertCount(1, $rosters);
+        $this->assertSame('2027-01-08', $rosters[0]->period_start->toDateString());
+        $this->assertSame('2027-01-13', $rosters[0]->period_end->toDateString());
+    }
+
+    public function test_filling_a_period_that_is_fully_covered_is_refused(): void
+    {
+        $this->draft(4);
+
+        $this->expectException(ValidationException::class);
+
+        app(RosterGenerator::class)->fillMissing(
+            $this->alpha,
+            CarbonImmutable::parse(self::START),
+            CarbonImmutable::parse(self::START)->addDays(3),
+            $this->user,
+        );
+    }
+
     public function test_a_transfer_moves_the_employee_from_a_future_date_and_clears_the_old_group_entries(): void
     {
         $roster = $this->draft();

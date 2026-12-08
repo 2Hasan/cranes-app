@@ -32,6 +32,7 @@ class EmployeePanelProvider extends PanelProvider
             ->login(EmployeeLogin::class)
             ->brandName('متابعة الرافعات — بياناتي')
             ->font('Tajawal')
+            ->viteTheme('resources/css/filament/employee/theme.css')
             ->colors([
                 'primary' => Color::Teal,
             ])
