@@ -21,6 +21,7 @@ class WorkGroup extends Model
     protected $fillable = [
         'name',
         'is_active',
+        'max_concurrent_leaves',
     ];
 
     /** @return array<string, string> */

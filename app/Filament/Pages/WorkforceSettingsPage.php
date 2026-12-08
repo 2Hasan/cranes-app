@@ -47,6 +47,11 @@ class WorkforceSettingsPage extends Page
                 ->numeric()
                 ->minValue(1)
                 ->required(),
+            TextInput::make('annual_leave_days')
+                ->label('الاستحقاق السنوي من الإجازة السنوية (أيام)')
+                ->numeric()
+                ->minValue(0)
+                ->required(),
             TextInput::make('leave_year_start')
                 ->label('بداية السنة الإجازية (MM-DD)')
                 ->regex('/^\d{2}-\d{2}$/')

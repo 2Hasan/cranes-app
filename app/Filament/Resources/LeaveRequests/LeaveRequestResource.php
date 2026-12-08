@@ -1,0 +1,205 @@
+<?php
+
+namespace App\Filament\Resources\LeaveRequests;
+
+use App\Filament\Resources\LeaveRequests\Pages\ManageLeaveRequests;
+use App\Models\Employee;
+use App\Models\LeaveRequest;
+use App\Models\LeaveType;
+use App\Services\LeaveRequests as LeaveRequestService;
+use BackedEnum;
+use Carbon\CarbonImmutable;
+use Filament\Actions\Action;
+use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
+use Filament\Notifications\Notification;
+use Filament\Resources\Resource;
+use Filament\Schemas\Schema;
+use Filament\Support\Icons\Heroicon;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Table;
+use Illuminate\Validation\ValidationException;
+
+class LeaveRequestResource extends Resource
+{
+    protected static ?string $model = LeaveRequest::class;
+
+    protected static ?string $modelLabel = 'طلب إجازة';
+
+    protected static ?string $pluralModelLabel = 'طلبات الإجازات';
+
+    protected static ?string $navigationLabel = 'طلبات الإجازات';
+
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedInboxArrowDown;
+
+    public static function form(Schema $schema): Schema
+    {
+        return $schema;
+    }
+
+    public static function statusLabel(string $status): string
+    {
+        return match ($status) {
+            LeaveRequest::STATUS_REQUESTED => 'مقدّمة',
+            LeaveRequest::STATUS_APPROVED => 'معتمدة',
+            LeaveRequest::STATUS_REJECTED => 'مرفوضة',
+            LeaveRequest::STATUS_CANCELLED => 'ملغاة',
+            LeaveRequest::STATUS_TAKEN => 'تمت',
+            default => $status,
+        };
+    }
+
+    public static function table(Table $table): Table
+    {
+        return $table
+            ->query(LeaveRequest::query()->with(['employee', 'leaveType'])->latest('starts_on'))
+            ->columns([
+                TextColumn::make('employee.full_name')->label('الموظف')->searchable(),
+                TextColumn::make('leaveType.name')->label('النوع'),
+                TextColumn::make('starts_on')->label('من')->date('Y-m-d'),
+                TextColumn::make('ends_on')->label('إلى')->date('Y-m-d'),
+                TextColumn::make('days')->label('الأيام')->numeric(),
+                TextColumn::make('status')
+                    ->label('الحالة')
+                    ->badge()
+                    ->formatStateUsing(fn (string $state): string => self::statusLabel($state)),
+            ])
+            ->filters([
+                SelectFilter::make('status')
+                    ->label('الحالة')
+                    ->options(fn (): array => collect([
+                        LeaveRequest::STATUS_REQUESTED,
+                        LeaveRequest::STATUS_APPROVED,
+                        LeaveRequest::STATUS_REJECTED,
+                        LeaveRequest::STATUS_CANCELLED,
+                        LeaveRequest::STATUS_TAKEN,
+                    ])->mapWithKeys(fn (string $status): array => [$status => self::statusLabel($status)])->all()),
+            ])
+            ->headerActions([
+                Action::make('submit')
+                    ->label('طلب إجازة')
+                    ->icon('heroicon-o-plus')
+                    ->visible(fn (): bool => auth()->user()?->can('leave.request') ?? false)
+                    ->schema([
+                        Select::make('employee_id')
+                            ->label('الموظف')
+                            ->options(fn (): array => Employee::query()->shift()->orderBy('full_name')->pluck('full_name', 'id')->all())
+                            ->searchable()
+                            ->required(),
+                        Select::make('leave_type_id')
+                            ->label('نوع الإجازة')
+                            ->options(fn (): array => LeaveType::query()->where('is_active', true)->orderBy('name')->pluck('name', 'id')->all())
+                            ->required(),
+                        DatePicker::make('starts_on')->label('من')->native(false)->required(),
+                        DatePicker::make('ends_on')->label('إلى')->native(false)->required(),
+                        Textarea::make('notes')->label('ملاحظات')->maxLength(1000),
+                        FileUpload::make('attachments')
+                            ->label('مستندات (مثل التقرير الطبي)')
+                            ->multiple()
+                            ->disk('local')
+                            ->directory('leave-attachments')
+                            ->visibility('private')
+                            ->maxSize(5120),
+                    ])
+                    ->action(function (array $data): void {
+                        $attachments = collect($data['attachments'] ?? [])
+                            ->map(fn (string $path): array => ['path' => $path, 'name' => basename($path)])
+                            ->values()
+                            ->all();
+
+                        try {
+                            app(LeaveRequestService::class)->submit(
+                                Employee::query()->findOrFail($data['employee_id']),
+                                LeaveType::query()->findOrFail($data['leave_type_id']),
+                                CarbonImmutable::parse($data['starts_on']),
+                                CarbonImmutable::parse($data['ends_on']),
+                                $data['notes'] ?? null,
+                                auth()->user(),
+                                $attachments,
+                            );
+                        } catch (ValidationException $exception) {
+                            Notification::make()->title('لم يُقدَّم الطلب')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
+
+                            return;
+                        }
+
+                        Notification::make()->title('تم تقديم الطلب')->success()->send();
+                    }),
+            ])
+            ->recordActions([
+                Action::make('approve')
+                    ->label('اعتماد')
+                    ->color('success')
+                    ->visible(fn (LeaveRequest $record): bool => $record->status === LeaveRequest::STATUS_REQUESTED
+                        && (auth()->user()?->can('leave.approve') ?? false))
+                    ->schema([
+                        Textarea::make('exception_reason')
+                            ->label('سبب الاستثناء (مطلوب عند وجود تحذيرات)')
+                            ->maxLength(500),
+                    ])
+                    ->action(function (LeaveRequest $record, array $data): void {
+                        try {
+                            app(LeaveRequestService::class)->approve($record, auth()->user(), $data['exception_reason'] ?? null);
+                        } catch (ValidationException $exception) {
+                            Notification::make()->title('لم يُعتمد الطلب')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
+
+                            return;
+                        }
+
+                        Notification::make()->title('تم اعتماد الإجازة')->success()->send();
+                    }),
+                Action::make('reject')
+                    ->label('رفض')
+                    ->color('danger')
+                    ->visible(fn (LeaveRequest $record): bool => $record->status === LeaveRequest::STATUS_REQUESTED
+                        && (auth()->user()?->can('leave.approve') ?? false))
+                    ->schema([
+                        Textarea::make('reason')->label('سبب الرفض')->required()->maxLength(500),
+                    ])
+                    ->action(function (LeaveRequest $record, array $data): void {
+                        app(LeaveRequestService::class)->reject($record, auth()->user(), $data['reason']);
+
+                        Notification::make()->title('تم رفض الطلب')->success()->send();
+                    }),
+                Action::make('cancel')
+                    ->label('إلغاء')
+                    ->color('gray')
+                    ->visible(fn (LeaveRequest $record): bool => in_array($record->status, [LeaveRequest::STATUS_REQUESTED, LeaveRequest::STATUS_APPROVED], true)
+                        && (auth()->user()?->can('leave.approve') ?? false))
+                    ->schema([
+                        Textarea::make('reason')->label('سبب الإلغاء')->required()->maxLength(500),
+                    ])
+                    ->action(function (LeaveRequest $record, array $data): void {
+                        try {
+                            app(LeaveRequestService::class)->cancel($record, auth()->user(), $data['reason']);
+                        } catch (ValidationException $exception) {
+                            Notification::make()->title('لم يُلغَ الطلب')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
+
+                            return;
+                        }
+
+                        Notification::make()->title('تم إلغاء الطلب')->success()->send();
+                    }),
+            ]);
+    }
+
+    public static function getPages(): array
+    {
+        return [
+            'index' => ManageLeaveRequests::route('/'),
+        ];
+    }
+
+    public static function canViewAny(): bool
+    {
+        return auth()->user()?->can('leave.approve') ?? false;
+    }
+
+    public static function canCreate(): bool
+    {
+        return false;
+    }
+}
