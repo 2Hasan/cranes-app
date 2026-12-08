@@ -45,3 +45,7 @@ Artisan::command('points:sync-tire-returns', function (TireReturnPoints $points)
 })->purpose('Safety net: makes sure every tire return has its points entry, once');
 
 Schedule::command('points:sync-tire-returns')->dailyAt('01:00');
+
+// Daily backup of the database and private files, then pruning old ones (retention is set in config/backup.php).
+Schedule::command('backup:run')->dailyAt('02:00');
+Schedule::command('backup:clean')->dailyAt('02:30');
