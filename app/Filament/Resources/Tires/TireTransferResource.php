@@ -23,9 +23,9 @@ class TireTransferResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedCircleStack;
 
-    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Tires;
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Equipment;
 
-    protected static ?int $navigationSort = 2;
+    protected static ?int $navigationSort = 4;
 
     public static function form(Schema $schema): Schema
     {

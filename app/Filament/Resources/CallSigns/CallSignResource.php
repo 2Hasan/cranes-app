@@ -29,9 +29,9 @@ class CallSignResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedMegaphone;
 
-    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::CallSigns;
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::People;
 
-    protected static ?int $navigationSort = 1;
+    protected static ?int $navigationSort = 5;
 
     public static function form(Schema $schema): Schema
     {

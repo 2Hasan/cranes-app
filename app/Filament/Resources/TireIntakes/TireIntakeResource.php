@@ -30,9 +30,9 @@ class TireIntakeResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedPlusCircle;
 
-    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Tires;
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Equipment;
 
-    protected static ?int $navigationSort = 1;
+    protected static ?int $navigationSort = 3;
 
     public static function table(Table $table): Table
     {

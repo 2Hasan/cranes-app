@@ -2,21 +2,22 @@
 
 namespace App\Enums;
 
+use Filament\Support\Contracts\Collapsible;
 use Filament\Support\Contracts\HasLabel;
 
 /**
  * The sidebar groups of the admin panel, listed in the order they appear.
+ *
+ * Every group can be collapsed and starts collapsed, so the sidebar shows only its headings until an admin opens one.
  */
-enum AdminNavigation: string implements HasLabel
+enum AdminNavigation: string implements Collapsible, HasLabel
 {
     case Rosters = 'rosters';
     case People = 'people';
     case Leave = 'leave';
-    case CallSigns = 'call-signs';
     case Points = 'points';
+    case Equipment = 'equipment';
     case Reports = 'reports';
-    case Cranes = 'cranes';
-    case Tires = 'tires';
     case System = 'system';
 
     public function getLabel(): string
@@ -25,12 +26,20 @@ enum AdminNavigation: string implements HasLabel
             self::Rosters => 'الجداول',
             self::People => 'الموظفون والتنظيم',
             self::Leave => 'الإجازات',
-            self::CallSigns => 'النداءات',
             self::Points => 'النقاط والمكافآت',
+            self::Equipment => 'الرافعات والمطاط',
             self::Reports => 'التقارير',
-            self::Cranes => 'الرافعات',
-            self::Tires => 'المطاط',
             self::System => 'النظام',
         };
+    }
+
+    public function isCollapsible(): bool
+    {
+        return true;
+    }
+
+    public function isCollapsed(): bool
+    {
+        return true;
     }
 }

@@ -49,4 +49,12 @@ class AdminNavigationTest extends TestCase
 
         $this->assertSame([], $missing);
     }
+
+    public function test_every_sidebar_group_can_be_collapsed_and_starts_collapsed(): void
+    {
+        foreach (AdminNavigation::cases() as $group) {
+            $this->assertTrue($group->isCollapsible(), $group->value);
+            $this->assertTrue($group->isCollapsed(), $group->value);
+        }
+    }
 }

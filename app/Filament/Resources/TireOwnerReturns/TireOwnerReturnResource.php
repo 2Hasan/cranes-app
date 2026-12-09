@@ -30,9 +30,9 @@ class TireOwnerReturnResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedArrowUturnLeft;
 
-    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Tires;
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Equipment;
 
-    protected static ?int $navigationSort = 4;
+    protected static ?int $navigationSort = 6;
 
     public static function table(Table $table): Table
     {

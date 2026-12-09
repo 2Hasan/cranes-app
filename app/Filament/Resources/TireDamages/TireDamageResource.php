@@ -30,9 +30,9 @@ class TireDamageResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedExclamationTriangle;
 
-    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Tires;
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Equipment;
 
-    protected static ?int $navigationSort = 5;
+    protected static ?int $navigationSort = 7;
 
     public static function table(Table $table): Table
     {

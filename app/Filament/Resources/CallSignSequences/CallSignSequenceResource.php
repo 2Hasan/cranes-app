@@ -36,9 +36,9 @@ class CallSignSequenceResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedArrowPath;
 
-    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::CallSigns;
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::People;
 
-    protected static ?int $navigationSort = 2;
+    protected static ?int $navigationSort = 6;
 
     /** @return array<int, Component> */
     public static function components(): array

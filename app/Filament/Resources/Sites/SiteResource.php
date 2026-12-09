@@ -26,7 +26,7 @@ class SiteResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedMapPin;
 
-    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Cranes;
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Equipment;
 
     protected static ?int $navigationSort = 2;
 
