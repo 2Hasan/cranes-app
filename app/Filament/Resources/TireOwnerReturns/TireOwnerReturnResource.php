@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\TireOwnerReturns;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\TireOwnerReturns\Pages\ManageTireOwnerReturns;
 use App\Filament\Resources\Tires\Pages\ListTireTransfers;
 use App\Models\TireOwnerReturn;
@@ -17,6 +18,7 @@ use Filament\Tables\Columns\Layout\Stack;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Support\Carbon;
+use UnitEnum;
 
 class TireOwnerReturnResource extends Resource
 {
@@ -27,6 +29,10 @@ class TireOwnerReturnResource extends Resource
     protected static ?string $pluralModelLabel = 'الرجوع للمالك';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedArrowUturnLeft;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Tires;
+
+    protected static ?int $navigationSort = 4;
 
     public static function table(Table $table): Table
     {

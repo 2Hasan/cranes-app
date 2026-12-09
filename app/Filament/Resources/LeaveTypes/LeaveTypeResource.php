@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\LeaveTypes;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\LeaveTypes\Pages\ManageLeaveTypes;
 use App\Models\LeaveType;
 use BackedEnum;
@@ -15,6 +16,7 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use UnitEnum;
 
 class LeaveTypeResource extends Resource
 {
@@ -27,6 +29,10 @@ class LeaveTypeResource extends Resource
     protected static ?string $navigationLabel = 'أنواع الإجازات';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedCalendarDays;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Leave;
+
+    protected static ?int $navigationSort = 3;
 
     public static function form(Schema $schema): Schema
     {

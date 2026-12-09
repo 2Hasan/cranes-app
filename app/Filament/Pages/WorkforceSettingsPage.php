@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Enums\AdminNavigation;
 use App\Services\WorkforceSettings;
 use BackedEnum;
 use Filament\Actions\Action;
@@ -12,10 +13,15 @@ use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
+use UnitEnum;
 
 class WorkforceSettingsPage extends Page
 {
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedAdjustmentsHorizontal;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::System;
+
+    protected static ?int $navigationSort = 3;
 
     protected static ?string $navigationLabel = 'إعدادات الموارد';
 

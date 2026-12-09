@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\PointClaims;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\PointClaims\Pages\ManagePointClaims;
 use App\Models\PointClaim;
 use App\Services\RewardService;
@@ -16,6 +17,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Validation\ValidationException;
+use UnitEnum;
 
 /**
  * Reward claims. Approval takes the points and credits the leave in one step; a second approval is refused.
@@ -31,6 +33,10 @@ class PointClaimResource extends Resource
     protected static ?string $navigationLabel = 'استحقاقات المكافآت';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedTicket;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Points;
+
+    protected static ?int $navigationSort = 5;
 
     public static function form(Schema $schema): Schema
     {

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\PointsTasks;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\PointsTasks\Pages\ManagePointsTasks;
 use App\Models\PointsTask;
 use BackedEnum;
@@ -16,6 +17,7 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use UnitEnum;
 
 class PointsTaskResource extends Resource
 {
@@ -28,6 +30,10 @@ class PointsTaskResource extends Resource
     protected static ?string $navigationLabel = 'مهام النقاط';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedStar;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Points;
+
+    protected static ?int $navigationSort = 3;
 
     public static function form(Schema $schema): Schema
     {

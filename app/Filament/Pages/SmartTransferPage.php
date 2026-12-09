@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Enums\AdminNavigation;
 use App\Models\Employee;
 use App\Models\WorkGroup;
 use App\Services\GroupTransfers;
@@ -17,10 +18,15 @@ use Filament\Pages\Page;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Validation\ValidationException;
+use UnitEnum;
 
 class SmartTransferPage extends Page
 {
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedArrowsRightLeft;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Rosters;
+
+    protected static ?int $navigationSort = 3;
 
     protected static ?string $navigationLabel = 'النقل الذكي';
 

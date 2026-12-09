@@ -2,11 +2,13 @@
 
 namespace App\Filament\Pages;
 
+use App\Enums\AdminNavigation;
 use App\Services\PointsDashboard;
 use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
+use UnitEnum;
 
 /**
  * The points dashboard: the top employees, group totals, employees close to a reward, and rewards waiting.
@@ -14,6 +16,10 @@ use Filament\Support\Icons\Heroicon;
 class PointsDashboardPage extends Page
 {
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedTrophy;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Points;
+
+    protected static ?int $navigationSort = 1;
 
     protected static ?string $slug = 'points-dashboard';
 

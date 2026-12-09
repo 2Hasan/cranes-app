@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\TireIntakes;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\TireIntakes\Pages\ManageTireIntakes;
 use App\Filament\Resources\Tires\Pages\ListTireTransfers;
 use App\Models\TireIntake;
@@ -17,6 +18,7 @@ use Filament\Tables\Columns\Layout\Stack;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Support\Carbon;
+use UnitEnum;
 
 class TireIntakeResource extends Resource
 {
@@ -27,6 +29,10 @@ class TireIntakeResource extends Resource
     protected static ?string $pluralModelLabel = 'إضافات المطاط';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedPlusCircle;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Tires;
+
+    protected static ?int $navigationSort = 1;
 
     public static function table(Table $table): Table
     {

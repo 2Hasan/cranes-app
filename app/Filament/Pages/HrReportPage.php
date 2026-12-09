@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Enums\AdminNavigation;
 use App\Exports\HrReportExport;
 use App\Services\HrReport;
 use App\Services\HrReportPdf;
@@ -13,6 +14,7 @@ use Filament\Pages\Page;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Maatwebsite\Excel\Facades\Excel;
+use UnitEnum;
 
 /**
  * The HR report for any period, on screen and as Excel.
@@ -20,6 +22,10 @@ use Maatwebsite\Excel\Facades\Excel;
 class HrReportPage extends Page
 {
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedTableCells;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Reports;
+
+    protected static ?int $navigationSort = 1;
 
     protected static ?string $navigationLabel = 'تقرير الموارد البشرية';
 

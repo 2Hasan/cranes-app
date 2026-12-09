@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\CallSigns;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\CallSigns\Pages\ManageCallSigns;
 use App\Models\CallSign;
 use BackedEnum;
@@ -14,6 +15,7 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use UnitEnum;
 
 class CallSignResource extends Resource
 {
@@ -26,6 +28,10 @@ class CallSignResource extends Resource
     protected static ?string $navigationLabel = 'أسماء النداء';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedMegaphone;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::CallSigns;
+
+    protected static ?int $navigationSort = 1;
 
     public static function form(Schema $schema): Schema
     {

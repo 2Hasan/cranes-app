@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\CoverAssignments;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\CoverAssignments\Pages\ManageCoverAssignments;
 use App\Models\CoverAssignment;
 use App\Models\Employee;
@@ -21,6 +22,7 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Validation\ValidationException;
+use UnitEnum;
 
 /**
  * The cover and overtime register. Requests are approved by a supervisor; approval puts the cover on the roster.
@@ -36,6 +38,10 @@ class CoverAssignmentResource extends Resource
     protected static ?string $navigationLabel = 'التغطية والعمل الإضافي';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedClipboardDocumentCheck;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Rosters;
+
+    protected static ?int $navigationSort = 4;
 
     public static function form(Schema $schema): Schema
     {

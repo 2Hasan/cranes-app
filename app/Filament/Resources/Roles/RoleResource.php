@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Roles;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\Roles\Pages\ManageRoles;
 use BackedEnum;
 use Filament\Actions\Action;
@@ -16,6 +17,7 @@ use Filament\Tables\Columns\Layout\Stack;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Spatie\Permission\Models\Role;
+use UnitEnum;
 
 class RoleResource extends Resource
 {
@@ -26,6 +28,10 @@ class RoleResource extends Resource
     protected static ?string $pluralModelLabel = 'الأدوار والصلاحيات';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedShieldCheck;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::System;
+
+    protected static ?int $navigationSort = 2;
 
     /** Roles the system relies on. They can be edited but not deleted. */
     public const SYSTEM_ROLES = ['admin', 'supervisor', 'technician', 'viewer'];

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\PointsUnmatched;
 
+use App\Enums\AdminNavigation;
 use App\Enums\EmployeeStatus;
 use App\Filament\Resources\PointsUnmatched\Pages\ManagePointsUnmatched;
 use App\Models\Employee;
@@ -19,6 +20,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Validation\ValidationException;
+use UnitEnum;
 
 /**
  * Tire returns recorded by an account with no linked employee. A supervisor assigns each one to an employee
@@ -37,6 +39,10 @@ class PointsUnmatchedResource extends Resource
     protected static ?string $navigationLabel = 'غير المطابق';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedExclamationTriangle;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Points;
+
+    protected static ?int $navigationSort = 2;
 
     public static function form(Schema $schema): Schema
     {

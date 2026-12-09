@@ -11,6 +11,7 @@
         .date, .sup { color: #566774; font-size: 10pt; }
         .shift { margin-bottom: 10px; border: 1px solid #cdd5db; padding: 6px 8px; }
         .shift-title { font-weight: bold; font-size: 12pt; margin-bottom: 4px; color: #16324a; }
+        .shift-group { font-weight: bold; font-size: 11pt; margin-bottom: 2px; color: #b07d00; }
         .row { padding: 3px 0; border-bottom: 1px dotted #cdd5db; }
         .name { font-weight: bold; margin-left: 8px; }
         .meta { color: #566774; font-size: 10pt; }

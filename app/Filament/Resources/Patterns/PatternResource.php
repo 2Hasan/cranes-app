@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Patterns;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\Patterns\Pages\ManagePatterns;
 use App\Models\Pattern;
 use App\Models\ShiftType;
@@ -18,6 +19,7 @@ use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use UnitEnum;
 
 class PatternResource extends Resource
 {
@@ -30,6 +32,10 @@ class PatternResource extends Resource
     protected static ?string $navigationLabel = 'أنماط الدوام';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedArrowPath;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Rosters;
+
+    protected static ?int $navigationSort = 5;
 
     /** @return array<int, Component> */
     public static function components(): array

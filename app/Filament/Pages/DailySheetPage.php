@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Enums\AdminNavigation;
 use App\Services\DailySheet;
 use App\Services\DailySheetPdf;
 use BackedEnum;
@@ -11,6 +12,7 @@ use Filament\Forms\Components\DatePicker;
 use Filament\Pages\Page;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
+use UnitEnum;
 
 /**
  * The day's sheet, built to be shared. Shows the three shifts, leave and cover for the chosen date.
@@ -18,6 +20,10 @@ use Filament\Support\Icons\Heroicon;
 class DailySheetPage extends Page
 {
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedDocumentText;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Rosters;
+
+    protected static ?int $navigationSort = 1;
 
     protected static ?string $navigationLabel = 'جدول اليوم للمشاركة';
 

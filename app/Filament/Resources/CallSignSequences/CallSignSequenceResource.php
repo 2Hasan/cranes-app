@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\CallSignSequences;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\CallSignSequences\Pages\ManageCallSignSequences;
 use App\Models\CallSign;
 use App\Models\CallSignSequence;
@@ -18,6 +19,7 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Support\Facades\DB;
+use UnitEnum;
 
 /**
  * The rotation order of a group's call signs. Each group has one sequence.
@@ -33,6 +35,10 @@ class CallSignSequenceResource extends Resource
     protected static ?string $navigationLabel = 'تسلسل النداءات';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedArrowPath;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::CallSigns;
+
+    protected static ?int $navigationSort = 2;
 
     /** @return array<int, Component> */
     public static function components(): array

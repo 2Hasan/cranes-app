@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Tires;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\Tires\Pages\ListTireTransfers;
 use App\Filament\Resources\Tires\Tables\TireTransfersTable;
 use App\Models\TireTransfer;
@@ -10,6 +11,7 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
+use UnitEnum;
 
 class TireTransferResource extends Resource
 {
@@ -20,6 +22,10 @@ class TireTransferResource extends Resource
     protected static ?string $pluralModelLabel = 'المطاط';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedCircleStack;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Tires;
+
+    protected static ?int $navigationSort = 2;
 
     public static function form(Schema $schema): Schema
     {

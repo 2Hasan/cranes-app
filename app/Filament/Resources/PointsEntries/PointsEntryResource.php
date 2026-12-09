@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\PointsEntries;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\PointsEntries\Pages\ManagePointsEntries;
 use App\Models\Employee;
 use App\Models\PointsLedgerEntry;
@@ -21,6 +22,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Validation\ValidationException;
+use UnitEnum;
 
 /**
  * Points entries: earnings waiting for approval, manual entries, and the ledger.
@@ -38,6 +40,10 @@ class PointsEntryResource extends Resource
     protected static ?string $navigationLabel = 'قيود النقاط';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedListBullet;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Points;
+
+    protected static ?int $navigationSort = 4;
 
     public static function form(Schema $schema): Schema
     {

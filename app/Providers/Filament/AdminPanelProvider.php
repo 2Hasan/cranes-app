@@ -2,6 +2,7 @@
 
 namespace App\Providers\Filament;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Auth\SetInitialPassword;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
@@ -39,6 +40,7 @@ class AdminPanelProvider extends PanelProvider
             ])
             ->maxContentWidth(Width::Full)
             ->sidebarCollapsibleOnDesktop()
+            ->navigationGroups(AdminNavigation::class)
             ->renderHook(
                 PanelsRenderHook::STYLES_AFTER,
                 fn () => view('components.admin-styles'),

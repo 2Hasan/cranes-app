@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Enums\AdminNavigation;
 use App\Exports\EmployeeReportExport;
 use App\Models\Employee;
 use App\Services\EmployeeReport;
@@ -14,6 +15,7 @@ use Filament\Pages\Page;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Maatwebsite\Excel\Facades\Excel;
+use UnitEnum;
 
 /**
  * One employee's report for any period: on screen, printable, and as Excel.
@@ -21,6 +23,10 @@ use Maatwebsite\Excel\Facades\Excel;
 class EmployeeReportPage extends Page
 {
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedUserCircle;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Reports;
+
+    protected static ?int $navigationSort = 2;
 
     protected static ?string $navigationLabel = 'تقرير الموظف';
 

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Sites;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\Sites\Pages\ManageSites;
 use App\Models\Site;
 use BackedEnum;
@@ -13,6 +14,7 @@ use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use UnitEnum;
 
 class SiteResource extends Resource
 {
@@ -23,6 +25,10 @@ class SiteResource extends Resource
     protected static ?string $pluralModelLabel = 'المواقع';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedMapPin;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Cranes;
+
+    protected static ?int $navigationSort = 2;
 
     public static function form(Schema $schema): Schema
     {

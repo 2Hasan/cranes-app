@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Cranes;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\Cranes\Pages\CreateCrane;
 use App\Filament\Resources\Cranes\Pages\ListCranes;
 use App\Filament\Resources\Cranes\Pages\ViewCrane;
@@ -18,6 +19,7 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
+use UnitEnum;
 
 class CraneResource extends Resource
 {
@@ -28,6 +30,10 @@ class CraneResource extends Resource
     protected static ?string $pluralModelLabel = 'الرافعات';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Cranes;
+
+    protected static ?int $navigationSort = 1;
 
     public static function form(Schema $schema): Schema
     {

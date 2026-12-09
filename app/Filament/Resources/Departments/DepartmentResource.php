@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Departments;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\Departments\Pages\ManageDepartments;
 use App\Filament\Resources\Departments\RelationManagers\SectionsRelationManager;
 use App\Models\Department;
@@ -15,6 +16,7 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use UnitEnum;
 
 class DepartmentResource extends Resource
 {
@@ -27,6 +29,10 @@ class DepartmentResource extends Resource
     protected static ?string $navigationLabel = 'الإدارات والأقسام';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedBuildingOffice2;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::People;
+
+    protected static ?int $navigationSort = 4;
 
     public static function form(Schema $schema): Schema
     {

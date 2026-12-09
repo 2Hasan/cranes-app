@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\RewardRules;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\RewardRules\Pages\ManageRewardRules;
 use App\Models\LeaveType;
 use App\Models\RewardRule;
@@ -17,6 +18,7 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use UnitEnum;
 
 class RewardRuleResource extends Resource
 {
@@ -29,6 +31,10 @@ class RewardRuleResource extends Resource
     protected static ?string $navigationLabel = 'قواعد المكافآت';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedGift;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Points;
+
+    protected static ?int $navigationSort = 6;
 
     public static function form(Schema $schema): Schema
     {

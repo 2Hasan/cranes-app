@@ -52,7 +52,11 @@ class WorkforceReportsTest extends TestCase
         $dayShift = collect($sheet['shifts'])->firstWhere('name', 'نهار');
         $this->assertSame('سعد النهاري', $dayShift['people'][0]['name']);
         $this->assertSame('—', $dayShift['people'][0]['call_sign']);
+        $this->assertSame('المجموعة أ', $dayShift['group']);
         $this->assertSame(self::START, $sheet['date']);
+
+        $html = view('reports.daily-sheet-body', ['sheet' => $sheet])->render();
+        $this->assertLessThan(strpos($html, 'نهار ('), strpos($html, 'المجموعة أ'));
     }
 
     public function test_the_daily_sheet_pdf_is_produced_and_the_page_opens(): void

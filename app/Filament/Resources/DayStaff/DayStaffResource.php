@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\DayStaff;
 
+use App\Enums\AdminNavigation;
 use App\Enums\EmployeeStatus;
 use App\Enums\WorkType;
 use App\Filament\Resources\DayStaff\Pages\ManageDayStaff;
@@ -25,6 +26,7 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Support\Facades\DB;
+use UnitEnum;
 
 /**
  * Day staff: fixed daytime schedule, separate from the shift groups. Never added to a group automatically.
@@ -40,6 +42,10 @@ class DayStaffResource extends Resource
     protected static ?string $navigationLabel = 'موظفو النهار الثابت';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedSun;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::People;
+
+    protected static ?int $navigationSort = 2;
 
     private const WEEKDAYS = [
         0 => 'الأحد',

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\WorkGroups;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\WorkGroups\Pages\ManageWorkGroups;
 use App\Models\GroupMinStaff;
 use App\Models\PatternVersion;
@@ -25,6 +26,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Validation\ValidationException;
+use UnitEnum;
 
 class WorkGroupResource extends Resource
 {
@@ -37,6 +39,10 @@ class WorkGroupResource extends Resource
     protected static ?string $navigationLabel = 'المجموعات';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedUserGroup;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::People;
+
+    protected static ?int $navigationSort = 3;
 
     public static function form(Schema $schema): Schema
     {

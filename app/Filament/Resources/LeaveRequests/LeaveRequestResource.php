@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\LeaveRequests;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\LeaveRequests\Pages\ManageLeaveRequests;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
@@ -24,6 +25,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Validation\ValidationException;
+use UnitEnum;
 
 class LeaveRequestResource extends Resource
 {
@@ -36,6 +38,10 @@ class LeaveRequestResource extends Resource
     protected static ?string $navigationLabel = 'طلبات الإجازات';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedInboxArrowDown;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Leave;
+
+    protected static ?int $navigationSort = 1;
 
     public static function form(Schema $schema): Schema
     {

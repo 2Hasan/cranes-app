@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Rosters;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\Rosters\Pages\ManageRosters;
 use App\Filament\Resources\Rosters\Pages\ViewRoster;
 use App\Filament\Resources\Rosters\RelationManagers\EntriesRelationManager;
@@ -13,6 +14,7 @@ use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use UnitEnum;
 
 class RosterResource extends Resource
 {
@@ -25,6 +27,10 @@ class RosterResource extends Resource
     protected static ?string $navigationLabel = 'جداول النوبات';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedTableCells;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Rosters;
+
+    protected static ?int $navigationSort = 2;
 
     public static function form(Schema $schema): Schema
     {

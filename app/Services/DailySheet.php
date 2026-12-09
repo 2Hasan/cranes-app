@@ -18,7 +18,7 @@ class DailySheet
     /**
      * @return array{
      *     date: string, weekday: string, supervisor_label: string,
-     *     shifts: list<array{name: string, people: list<array{name: string, call_sign: string, group: string, cover: bool}>}>,
+     *     shifts: list<array{name: string, group: string, people: list<array{name: string, call_sign: string, group: string, cover: bool}>}>,
      *     leaves: list<array{name: string, group: string, type: string}>,
      *     covers: list<array{name: string, group: string, shift: string}>
      * }
@@ -38,9 +38,8 @@ class DailySheet
             ->where('is_active', true)
             ->orderBy('starts_at')
             ->get()
-            ->map(fn (ShiftType $shift): array => [
-                'name' => $shift->name,
-                'people' => $entries
+            ->map(function (ShiftType $shift) use ($entries): array {
+                $people = $entries
                     ->where('shift_type_id', $shift->getKey())
                     ->map(fn (RosterEntry $entry): array => [
                         'name' => $entry->employee->full_name,
@@ -48,9 +47,14 @@ class DailySheet
                         'group' => $entry->version->roster->group->name,
                         'cover' => $entry->status === RosterEntry::STATUS_COVER,
                     ])
-                    ->values()
-                    ->all(),
-            ])
+                    ->values();
+
+                return [
+                    'name' => $shift->name,
+                    'group' => $people->pluck('group')->unique()->implode('، '),
+                    'people' => $people->all(),
+                ];
+            })
             ->values()
             ->all();
 

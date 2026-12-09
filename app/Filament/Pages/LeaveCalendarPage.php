@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Enums\AdminNavigation;
 use App\Models\WorkGroup;
 use App\Services\LeaveCalendar;
 use BackedEnum;
@@ -10,6 +11,7 @@ use Filament\Forms\Components\Select;
 use Filament\Pages\Page;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
+use UnitEnum;
 
 /**
  * The leave calendar: the month's grid of who is on leave each day, and the year at a glance.
@@ -17,6 +19,10 @@ use Filament\Support\Icons\Heroicon;
 class LeaveCalendarPage extends Page
 {
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedCalendarDays;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Leave;
+
+    protected static ?int $navigationSort = 2;
 
     protected static ?string $navigationLabel = 'تقويم الإجازات';
 

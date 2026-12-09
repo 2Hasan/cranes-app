@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\ShiftTypes;
 
+use App\Enums\AdminNavigation;
 use App\Filament\Resources\ShiftTypes\Pages\ManageShiftTypes;
 use App\Models\ShiftType;
 use BackedEnum;
@@ -14,6 +15,7 @@ use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use UnitEnum;
 
 class ShiftTypeResource extends Resource
 {
@@ -26,6 +28,10 @@ class ShiftTypeResource extends Resource
     protected static ?string $navigationLabel = 'أنواع النوبات';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedClock;
+
+    protected static string|UnitEnum|null $navigationGroup = AdminNavigation::Rosters;
+
+    protected static ?int $navigationSort = 6;
 
     public static function form(Schema $schema): Schema
     {

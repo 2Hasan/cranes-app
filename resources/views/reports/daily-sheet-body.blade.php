@@ -7,6 +7,9 @@
 
     @foreach ($sheet['shifts'] as $shift)
         <div class="shift">
+            @if ($shift['group'] !== '')
+                <div class="shift-group">{{ $shift['group'] }}</div>
+            @endif
             <div class="shift-title">{{ $shift['name'] }} ({{ count($shift['people']) }})</div>
             @forelse ($shift['people'] as $person)
                 <div class="row">
