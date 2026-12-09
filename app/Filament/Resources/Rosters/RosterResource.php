@@ -56,7 +56,10 @@ class RosterResource extends Resource
                 Action::make('open')
                     ->label('فتح')
                     ->url(fn (Roster $record): string => RosterResource::getUrl('view', ['record' => $record])),
-            ]);
+            ])
+            ->emptyStateHeading('لا توجد جداول بعد')
+            ->emptyStateDescription('اضغط «إنشاء جدول مسودة» في أعلى الصفحة. يحتاج ذلك إلى مجموعة لها نمط دوام.')
+            ->emptyStateIcon(Heroicon::OutlinedTableCells);
     }
 
     public static function getRelations(): array

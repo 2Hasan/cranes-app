@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Models\TireReturn;
 use App\Observers\TireReturnObserver;
+use Filament\Tables\Table;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -23,5 +24,8 @@ class AppServiceProvider extends ServiceProvider
     {
         // Tire returns earn points through an observer, so the tire module's own code stays unchanged.
         TireReturn::observe(TireReturnObserver::class);
+
+        // Tables read as cards on phones: every column and row action stays visible without sideways scrolling.
+        Table::configureUsing(fn (Table $table): Table => $table->stackedOnMobile());
     }
 }

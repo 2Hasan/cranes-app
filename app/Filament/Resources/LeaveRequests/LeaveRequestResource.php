@@ -88,7 +88,8 @@ class LeaveRequestResource extends Resource
                         LeaveRequest::STATUS_REJECTED,
                         LeaveRequest::STATUS_CANCELLED,
                         LeaveRequest::STATUS_TAKEN,
-                    ])->mapWithKeys(fn (string $status): array => [$status => self::statusLabel($status)])->all()),
+                    ])->mapWithKeys(fn (string $status): array => [$status => self::statusLabel($status)])->all())
+                    ->default(LeaveRequest::STATUS_REQUESTED),
             ])
             ->headerActions([
                 Action::make('submit')
@@ -226,7 +227,10 @@ class LeaveRequestResource extends Resource
                     ]))
                     ->modalSubmitAction(false)
                     ->modalCancelActionLabel('إغلاق'),
-            ]);
+            ])
+            ->emptyStateHeading('لا توجد طلبات إجازات')
+            ->emptyStateDescription('الجدول يعرض الطلبات بانتظار الاعتماد افتراضياً. غيّر فلتر الحالة لرؤية الباقي.')
+            ->emptyStateIcon(Heroicon::OutlinedInboxArrowDown);
     }
 
     public static function getPages(): array

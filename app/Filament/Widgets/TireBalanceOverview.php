@@ -9,6 +9,8 @@ use Filament\Widgets\StatsOverviewWidget\Stat;
 
 class TireBalanceOverview extends StatsOverviewWidget
 {
+    protected static ?int $sort = 2;
+
     public static function canView(): bool
     {
         return auth()->user()?->hasAnyPermission(TireTransferResource::PERMISSIONS) ?? false;
@@ -24,7 +26,7 @@ class TireBalanceOverview extends StatsOverviewWidget
     {
         return app(TireStock::class)->balances()
             ->map(fn (array $row): Stat => Stat::make($row['site']->name, $row['balance'])
-                ->description($row['owner']->name)
+                ->description('المالك: '.$row['owner']->name)
                 ->icon('heroicon-o-circle-stack')
                 ->color('gray'))
             ->values()

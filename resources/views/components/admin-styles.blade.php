@@ -34,6 +34,12 @@
             height: 2.75rem;
         }
 
+        .fi-ta-record-actions .fi-link {
+            min-height: 2.75rem;
+            display: inline-flex;
+            align-items: center;
+        }
+
         .fi-header-heading {
             font-size: 1.25rem;
             line-height: 1.75rem;
@@ -41,6 +47,12 @@
 
         .fi-section {
             border-radius: 0.75rem;
+        }
+
+        /* Modals keep the screen width even when a wide table sits inside them. */
+        .fi-modal-window,
+        .fi-modal-window > * {
+            min-width: 0;
         }
     }
 </style>

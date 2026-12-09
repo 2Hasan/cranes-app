@@ -62,7 +62,10 @@ class CallSignResource extends Resource
             ])
             ->recordActions([
                 EditAction::make()->label('تعديل'),
-            ]);
+            ])
+            ->emptyStateHeading('لا توجد أسماء نداء')
+            ->emptyStateDescription('أضف أسماء النداء اللاسلكي. تُوزَّع على الموظفين حسب تسلسل كل مجموعة.')
+            ->emptyStateIcon(Heroicon::OutlinedMegaphone);
     }
 
     public static function getPages(): array

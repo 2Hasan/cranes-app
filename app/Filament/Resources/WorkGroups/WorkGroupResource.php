@@ -156,7 +156,10 @@ class WorkGroupResource extends Resource
 
                         Notification::make()->title('تم حفظ الحد الأدنى')->success()->send();
                     }),
-            ]);
+            ])
+            ->emptyStateHeading('لا توجد مجموعات بعد')
+            ->emptyStateDescription('المجموعة فريق له جدول واحد. أنشئ مجموعة، ثم عيّن لها نمط دوام من زر «نمط الدوام».')
+            ->emptyStateIcon(Heroicon::OutlinedUserGroup);
     }
 
     public static function getPages(): array

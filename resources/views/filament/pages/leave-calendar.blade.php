@@ -5,7 +5,7 @@
 
     @php($month = $this->monthView())
 
-    <div class="grid grid-cols-7 gap-px overflow-x-auto rounded-xl bg-gray-200 text-sm ring-1 ring-gray-950/5 dark:bg-gray-700">
+    <div class="hidden grid-cols-7 gap-px overflow-x-auto rounded-xl bg-gray-200 text-sm ring-1 ring-gray-950/5 md:grid dark:bg-gray-700">
         @foreach ($this->weekdayLabels() as $label)
             <div class="bg-gray-50 p-2 text-center font-semibold dark:bg-gray-800">{{ $label }}</div>
         @endforeach
@@ -25,6 +25,27 @@
                 </ul>
             </div>
         @endforeach
+    </div>
+
+    {{-- Phones get a day-by-day list: seven narrow columns cannot show names legibly. --}}
+    <div class="space-y-2 md:hidden">
+        @forelse (collect($month['days'])->filter(fn (array $day): bool => $day['inMonth'] && $day['count'] > 0) as $day)
+            <div class="rounded-xl bg-white p-3 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10 {{ $day['overLimit'] ? 'ring-2 ring-inset ring-red-500' : '' }}">
+                <div class="flex items-center justify-between">
+                    <span class="font-semibold" dir="ltr">{{ \Carbon\CarbonImmutable::parse($day['date'])->format('Y-m-d') }}</span>
+                    @if ($month['limit'] !== null)
+                        <span class="text-xs text-gray-500" dir="ltr">{{ $day['count'] }}/{{ $month['limit'] }}</span>
+                    @endif
+                </div>
+                <ul class="mt-1 space-y-0.5 text-sm">
+                    @foreach ($day['people'] as $person)
+                        <li>{{ $person }}</li>
+                    @endforeach
+                </ul>
+            </div>
+        @empty
+            <p class="rounded-xl bg-white p-4 text-center text-sm text-gray-500 ring-1 ring-gray-950/5 dark:bg-gray-900">لا توجد إجازات في هذا الشهر.</p>
+        @endforelse
     </div>
 
     <section class="rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
