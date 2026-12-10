@@ -9,7 +9,10 @@ use App\Filament\Resources\DayStaff\Pages\ManageDayStaff;
 use App\Models\DayAttendance;
 use App\Models\DaySchedule;
 use App\Models\Employee;
+use App\Models\WorkGroup;
 use App\Services\AuditLogger;
+use App\Services\EmployeeService;
+use App\Services\WorkTypeMover;
 use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
@@ -17,6 +20,7 @@ use Filament\Actions\EditAction;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
@@ -26,6 +30,7 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use UnitEnum;
 
 /**
@@ -47,7 +52,8 @@ class DayStaffResource extends Resource
 
     protected static ?int $navigationSort = 2;
 
-    private const WEEKDAYS = [
+    /** Weekday numbers as Carbon reports them (0 = Sunday). */
+    public const WEEKDAYS = [
         0 => 'الأحد',
         1 => 'الاثنين',
         2 => 'الثلاثاء',
@@ -64,6 +70,7 @@ class DayStaffResource extends Resource
                 ->unique(table: Employee::class, column: 'employee_number', ignoreRecord: true),
             TextInput::make('full_name')->label('الاسم الكامل')->required()->maxLength(160),
             TextInput::make('job_title')->label('المسمى الوظيفي')->maxLength(120),
+            TextInput::make('phone')->label('رقم الهاتف')->tel()->maxLength(30),
             Select::make('status')->label('الحالة')->options(EmployeeStatus::class)->default(EmployeeStatus::Active)->required(),
             DatePicker::make('start_date')->label('تاريخ المباشرة')->native(false),
             TextInput::make('starts_at')->label('بداية الدوام')->type('time')->required(),
@@ -81,6 +88,7 @@ class DayStaffResource extends Resource
             ->columns([
                 TextColumn::make('full_name')->label('الاسم')->weight('semibold')->searchable(),
                 TextColumn::make('employee_number')->label('الرقم الوظيفي')->color('gray'),
+                TextColumn::make('phone')->label('الهاتف')->color('gray')->placeholder('—'),
                 TextColumn::make('schedule')
                     ->label('الدوام')
                     ->state(fn (Employee $record): string => $record->daySchedule
@@ -93,7 +101,7 @@ class DayStaffResource extends Resource
                     ->label('تعديل')
                     ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)
                     ->fillForm(fn (Employee $record): array => [
-                        ...$record->only(['employee_number', 'full_name', 'job_title', 'status', 'start_date']),
+                        ...$record->only(['employee_number', 'full_name', 'job_title', 'phone', 'status', 'start_date']),
                         'starts_at' => $record->daySchedule?->starts_at,
                         'ends_at' => $record->daySchedule?->ends_at,
                         'working_weekdays' => $record->daySchedule?->working_weekdays ?? [],
@@ -115,6 +123,56 @@ class DayStaffResource extends Resource
 
                         Notification::make()->title('تم تسجيل الحضور')->success()->send();
                     }),
+                Action::make('moveToShift')
+                    ->label('نقل إلى النوبات')
+                    ->color('gray')
+                    ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)
+                    ->schema([
+                        DatePicker::make('effective_on')->label('يسري من تاريخ')->native(false)->default(now())->required(),
+                        Select::make('work_group_id')
+                            ->label('المجموعة (اختياري)')
+                            ->options(fn (): array => WorkGroup::query()->where('is_active', true)->orderBy('name')->pluck('name', 'id')->all())
+                            ->searchable()
+                            ->helperText('يمكن تعيينه لاحقاً من شاشة المجموعات.'),
+                        Textarea::make('reason')->label('سبب النقل')->required()->maxLength(500),
+                    ])
+                    ->action(function (Employee $record, array $data): void {
+                        try {
+                            app(WorkTypeMover::class)->toShift(
+                                $record,
+                                CarbonImmutable::parse($data['effective_on']),
+                                filled($data['work_group_id'] ?? null) ? WorkGroup::query()->find($data['work_group_id']) : null,
+                                $data['reason'],
+                                auth()->user(),
+                            );
+                        } catch (ValidationException $exception) {
+                            Notification::make()->title('لم يُنقل الموظف')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
+
+                            return;
+                        }
+
+                        Notification::make()->title('تم نقل الموظف إلى النوبات')->success()->send();
+                    }),
+                Action::make('deleteStaff')
+                    ->label('حذف')
+                    ->color('danger')
+                    ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)
+                    ->requiresConfirmation()
+                    ->modalDescription('يُخفى الموظف من القوائم والجداول، ويبقى سجله (الحضور والإجازات والنقاط) للمراجعة.')
+                    ->schema([
+                        Textarea::make('reason')->label('سبب الحذف')->required()->maxLength(500),
+                    ])
+                    ->action(function (Employee $record, array $data): void {
+                        try {
+                            app(EmployeeService::class)->delete($record, $data['reason']);
+                        } catch (ValidationException $exception) {
+                            Notification::make()->title('لم يُحذف الموظف')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
+
+                            return;
+                        }
+
+                        Notification::make()->title('تم حذف الموظف')->success()->send();
+                    }),
             ])
             ->emptyStateHeading('لا يوجد موظفو نهار ثابت');
     }
@@ -129,6 +187,7 @@ class DayStaffResource extends Resource
                 'employee_number' => $data['employee_number'],
                 'full_name' => $data['full_name'],
                 'job_title' => $data['job_title'] ?? null,
+                'phone' => $data['phone'] ?? null,
                 'status' => $data['status'],
                 'start_date' => $data['start_date'] ?? null,
                 'work_type' => WorkType::Day,

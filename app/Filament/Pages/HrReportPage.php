@@ -69,14 +69,17 @@ class HrReportPage extends Page
             Action::make('pdf')
                 ->label('تصدير PDF')
                 ->icon('heroicon-o-document-arrow-down')
-                ->action(fn () => response(
-                    app(HrReportPdf::class)->render($this->from(), $this->to()),
-                    200,
-                    [
-                        'Content-Type' => 'application/pdf',
-                        'Content-Disposition' => 'attachment; filename="hr-report-'.$this->from()->toDateString().'.pdf"',
-                    ],
-                )),
+                ->action(function () {
+                    $pdf = app(HrReportPdf::class)->render($this->from(), $this->to());
+
+                    return response()->streamDownload(
+                        function () use ($pdf): void {
+                            echo $pdf;
+                        },
+                        'hr-report-'.$this->from()->toDateString().'.pdf',
+                        ['Content-Type' => 'application/pdf'],
+                    );
+                }),
             Action::make('excel')
                 ->label('تصدير Excel')
                 ->icon('heroicon-o-arrow-down-tray')

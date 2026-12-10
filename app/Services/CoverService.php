@@ -18,8 +18,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Temporary cover of a shift by a day-staff employee: checks at request time, roster entry on approval,
- * fair suggestions, and totals for the register.
+ * Temporary cover of a shift by any active employee: checks at request time, roster entry on approval,
+ * fair suggestions, and totals for the register. Leave and rest rules always block. A cover that clashes with
+ * the employee's own shift goes ahead only when the requester confirms it.
  */
 class CoverService
 {
@@ -36,18 +37,25 @@ class CoverService
         CarbonImmutable $day,
         string $reason,
         ?User $by = null,
+        bool $overBaseSchedule = false,
     ): CoverAssignment {
         if (blank($reason)) {
             throw ValidationException::withMessages(['reason' => 'اكتب سبب التكليف.']);
         }
 
-        $conflicts = $this->conflicts($employee, $shift, $day);
+        $hard = $this->hardConflicts($employee, $shift, $day);
 
-        if ($conflicts !== []) {
-            throw ValidationException::withMessages(['conflict' => $conflicts]);
+        if ($hard !== []) {
+            throw ValidationException::withMessages(['conflict' => $hard]);
         }
 
-        return DB::transaction(function () use ($employee, $group, $shift, $day, $reason, $by): CoverAssignment {
+        $base = $this->baseScheduleConflicts($employee, $shift, $day);
+
+        if ($base !== [] && ! $overBaseSchedule) {
+            throw ValidationException::withMessages(['conflict' => $base]);
+        }
+
+        return DB::transaction(function () use ($employee, $group, $shift, $day, $reason, $by, $base): CoverAssignment {
             $cover = CoverAssignment::query()->create([
                 'employee_id' => $employee->getKey(),
                 'work_group_id' => $group->getKey(),
@@ -59,7 +67,12 @@ class CoverService
                 'created_by' => $by?->getKey(),
             ]);
 
-            $this->audit->record(action: 'cover.request', subject: $cover, reason: $reason);
+            $this->audit->record(
+                action: 'cover.request',
+                subject: $cover,
+                after: ['base_schedule_conflicts' => $base],
+                reason: $reason,
+            );
 
             return $cover;
         });
@@ -136,29 +149,29 @@ class CoverService
     }
 
     /**
-     * Why an employee cannot cover this shift on this day. Empty when they can.
+     * Every reason this cover cannot go ahead as things stand: hard conflicts plus base-schedule clashes.
      *
      * @return list<string>
      */
     public function conflicts(Employee $employee, ShiftType $shift, CarbonImmutable $day): array
     {
+        return [
+            ...$this->hardConflicts($employee, $shift, $day),
+            ...$this->baseScheduleConflicts($employee, $shift, $day),
+        ];
+    }
+
+    /**
+     * Reasons the cover is refused outright: inactive employee, approved leave, or a blocking rest rule.
+     *
+     * @return list<string>
+     */
+    public function hardConflicts(Employee $employee, ShiftType $shift, CarbonImmutable $day): array
+    {
         $problems = [];
 
-        if ($employee->work_type !== WorkType::Day || $employee->status !== EmployeeStatus::Active) {
-            $problems[] = 'التغطية متاحة لموظف نهاري ثابت على رأس العمل فقط.';
-        }
-
-        $schedule = $employee->daySchedule;
-
-        $shiftStart = CarbonImmutable::parse($day->toDateString().' '.$shift->starts_at);
-        $shiftEnd = $shiftStart->addMinutes($shift->durationMinutes());
-
-        if ($schedule !== null && $schedule->worksOn($day)) {
-            $window = $schedule->windowOn($day);
-
-            if ($shiftStart->lt($window['end']) && $shiftEnd->gt($window['start'])) {
-                $problems[] = 'يتعارض مع دوامه النهاري في نفس التاريخ.';
-            }
+        if ($employee->status !== EmployeeStatus::Active) {
+            $problems[] = 'الموظف غير فعّال.';
         }
 
         $onLeave = LeaveRequest::query()
@@ -196,6 +209,61 @@ class CoverService
     }
 
     /**
+     * A clash with the employee's own shift that day: their day-staff hours, or a shift on their group's roster.
+     * Not a refusal: the requester can confirm the cover anyway.
+     *
+     * @return list<string>
+     */
+    public function baseScheduleConflicts(Employee $employee, ShiftType $shift, CarbonImmutable $day): array
+    {
+        $shiftStart = CarbonImmutable::parse($day->toDateString().' '.$shift->starts_at);
+        $shiftEnd = $shiftStart->addMinutes($shift->durationMinutes());
+
+        if ($employee->work_type === WorkType::Day) {
+            $schedule = $employee->daySchedule;
+
+            if ($schedule !== null && $schedule->worksOn($day)) {
+                $window = $schedule->windowOn($day);
+
+                if ($shiftStart->lt($window['end']) && $shiftEnd->gt($window['start'])) {
+                    return ['يتعارض مع دوامه النهاري في نفس التاريخ.'];
+                }
+            }
+
+            return [];
+        }
+
+        $group = $employee->groupOn($day);
+
+        if ($group === null) {
+            return [];
+        }
+
+        $roster = Roster::query()
+            ->where('work_group_id', $group->getKey())
+            ->whereDate('period_start', '<=', $day->toDateString())
+            ->whereDate('period_end', '>=', $day->toDateString())
+            ->first();
+
+        $version = $roster?->latestVersion();
+
+        if ($version === null) {
+            return [];
+        }
+
+        $entries = RosterEntry::query()
+            ->where('roster_version_id', $version->getKey())
+            ->where('employee_id', $employee->getKey())
+            ->whereDate('work_date', $day->toDateString())
+            ->working()
+            ->get();
+
+        $clashes = $entries->contains(fn (RosterEntry $entry): bool => $shiftStart->lt($entry->ends_at) && $shiftEnd->gt($entry->starts_at));
+
+        return $clashes ? ['يتعارض مع نوبته في الجدول في نفس التاريخ.'] : [];
+    }
+
+    /**
      * Candidates for a shift, fewest covers and hours this month first. Anyone who conflicts is left out.
      *
      * @return Collection<int, array{employee: Employee, count: int, hours: float}>
@@ -206,7 +274,6 @@ class CoverService
         $monthEnd = $day->endOfMonth()->toDateString();
 
         return Employee::query()
-            ->day()
             ->where('status', EmployeeStatus::Active)
             ->with('daySchedule')
             ->get()

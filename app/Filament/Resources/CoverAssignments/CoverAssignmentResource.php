@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\CoverAssignments;
 
 use App\Enums\AdminNavigation;
+use App\Enums\EmployeeStatus;
 use App\Filament\Resources\CoverAssignments\Pages\ManageCoverAssignments;
 use App\Models\CoverAssignment;
 use App\Models\Employee;
@@ -13,10 +14,13 @@ use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
@@ -80,9 +84,10 @@ class CoverAssignmentResource extends Resource
                     ->visible(fn (): bool => auth()->user()?->can('cover.manage') ?? false)
                     ->schema([
                         Select::make('employee_id')
-                            ->label('الموظف (نهاري ثابت)')
-                            ->options(fn (): array => Employee::query()->day()->orderBy('full_name')->pluck('full_name', 'id')->all())
+                            ->label('الموظف')
+                            ->options(fn (): array => self::employeeOptions())
                             ->searchable()
+                            ->live()
                             ->required(),
                         Select::make('work_group_id')
                             ->label('المجموعة')
@@ -91,9 +96,18 @@ class CoverAssignmentResource extends Resource
                         Select::make('shift_type_id')
                             ->label('النوبة')
                             ->options(fn (): array => ShiftType::query()->where('is_active', true)->orderBy('starts_at')->pluck('name', 'id')->all())
+                            ->live()
                             ->required(),
-                        DatePicker::make('work_date')->label('التاريخ')->native(false)->required(),
+                        DatePicker::make('work_date')->label('التاريخ')->native(false)->live()->required(),
                         Textarea::make('reason')->label('سبب التكليف')->required()->maxLength(500),
+                        Placeholder::make('base_conflict')
+                            ->label('تعارض مع الدوام الأساسي')
+                            ->content(fn (Get $get): string => implode(' ', self::baseConflictsFor($get)).' هل تريد التكليف رغم ذلك؟')
+                            ->visible(fn (Get $get): bool => self::baseConflictsFor($get) !== []),
+                        Toggle::make('over_base_schedule')
+                            ->label('أؤكد التكليف رغم التعارض مع دوامه الأساسي')
+                            ->default(false)
+                            ->visible(fn (Get $get): bool => self::baseConflictsFor($get) !== []),
                     ])
                     ->action(function (array $data): void {
                         try {
@@ -104,6 +118,7 @@ class CoverAssignmentResource extends Resource
                                 CarbonImmutable::parse($data['work_date']),
                                 $data['reason'],
                                 auth()->user(),
+                                (bool) ($data['over_base_schedule'] ?? false),
                             );
                         } catch (ValidationException $exception) {
                             Notification::make()->title('لم يُسجَّل التكليف')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
@@ -136,7 +151,7 @@ class CoverAssignmentResource extends Resource
                         );
 
                         $body = $suggestions->isEmpty()
-                            ? 'لا يوجد موظف نهاري متاح بلا تعارض في هذا الوقت.'
+                            ? 'لا يوجد موظف متاح بلا تعارض في هذا الوقت.'
                             : $suggestions->map(fn (array $row): string => $row['employee']->full_name
                                 .' — تغطيات هذا الشهر: '.$row['count'].'، ساعات: '.number_format($row['hours'], 2))->implode("\n");
 
@@ -206,5 +221,36 @@ class CoverAssignmentResource extends Resource
     public static function canCreate(): bool
     {
         return false;
+    }
+
+    /** Every active employee, labelled with their work type so the supervisor sees which kind they are. */
+    private static function employeeOptions(): array
+    {
+        return Employee::query()
+            ->where('status', EmployeeStatus::Active)
+            ->orderBy('full_name')
+            ->get()
+            ->mapWithKeys(fn (Employee $employee): array => [
+                $employee->getKey() => $employee->full_name.' ('.$employee->work_type->getLabel().')',
+            ])
+            ->all();
+    }
+
+    /**
+     * The clashes with the employee's own shift for the chosen employee, shift and date, so the form can ask for confirmation.
+     *
+     * @return list<string>
+     */
+    private static function baseConflictsFor(Get $get): array
+    {
+        $employee = filled($get('employee_id')) ? Employee::query()->find($get('employee_id')) : null;
+        $shift = filled($get('shift_type_id')) ? ShiftType::query()->find($get('shift_type_id')) : null;
+        $date = $get('work_date');
+
+        if ($employee === null || $shift === null || blank($date)) {
+            return [];
+        }
+
+        return app(CoverService::class)->baseScheduleConflicts($employee, $shift, CarbonImmutable::parse($date));
     }
 }

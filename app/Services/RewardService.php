@@ -58,6 +58,53 @@ class RewardService
             ->values();
     }
 
+    /**
+     * Runs the eligibility check for every employee. Used once to catch up on points that were approved before
+     * the check ran on approval, and whenever the rules change. Returns how many claims were opened.
+     */
+    public function refreshAllEligibility(CarbonImmutable $today): int
+    {
+        $opened = 0;
+
+        Employee::query()
+            ->orderBy('id')
+            ->chunkById(200, function ($employees) use ($today, &$opened): void {
+                foreach ($employees as $employee) {
+                    $opened += $this->refreshEligibility($employee, $today)->count();
+                }
+            });
+
+        return $opened;
+    }
+
+    /**
+     * Withdraws the open claims that the employee's balance no longer covers, after points were taken back.
+     * Returns how many claims were withdrawn.
+     */
+    public function withdrawUncovered(Employee $employee, User $by): int
+    {
+        $available = $this->points->balance($employee);
+
+        $claims = PointClaim::query()
+            ->where('employee_id', $employee->getKey())
+            ->whereIn('status', [PointClaim::STATUS_ELIGIBLE, PointClaim::STATUS_REQUESTED])
+            ->where('points_snapshot', '>', $available)
+            ->get();
+
+        foreach ($claims as $claim) {
+            $claim->update([
+                'status' => PointClaim::STATUS_REJECTED,
+                'decided_by' => $by->getKey(),
+                'decided_at' => now(),
+                'decision_note' => 'أُلغي الاستحقاق لأن النقاط لم تعد تكفيه بعد عكس قيد.',
+            ]);
+
+            $this->audit->record(action: 'reward.withdraw', subject: $claim);
+        }
+
+        return $claims->count();
+    }
+
     public function request(PointClaim $claim): PointClaim
     {
         if ($claim->status !== PointClaim::STATUS_ELIGIBLE) {

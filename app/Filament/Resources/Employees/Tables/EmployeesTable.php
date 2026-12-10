@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Employees\Tables;
 
 use App\Enums\EmployeeStatus;
+use App\Filament\Resources\DayStaff\DayStaffResource;
 use App\Filament\Resources\Employees\Schemas\EmployeeForm;
 use App\Models\CallSign;
 use App\Models\CallSignUsage;
@@ -11,12 +12,16 @@ use App\Models\EmployeeCallSignPin;
 use App\Models\PatternVersion;
 use App\Models\WorkGroup;
 use App\Services\CallSigns;
+use App\Services\EmployeeService;
 use App\Services\PatternAssignments;
+use App\Services\WorkTypeMover;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
@@ -33,7 +38,7 @@ class EmployeesTable
     public static function configure(Table $table): Table
     {
         return $table
-            ->query(Employee::query()->with(['department', 'section', 'groupAssignments.group']))
+            ->query(Employee::query()->shift()->with(['department', 'section', 'groupAssignments.group']))
             ->defaultSort('employee_number')
             ->searchable()
             ->columns([
@@ -48,6 +53,11 @@ class EmployeesTable
                             ->size('sm')
                             ->color('gray')
                             ->searchable(),
+                        TextColumn::make('phone')
+                            ->label('الهاتف')
+                            ->size('sm')
+                            ->color('gray')
+                            ->placeholder('—'),
                         TextColumn::make('job_title')
                             ->label('المسمى الوظيفي')
                             ->size('sm')
@@ -124,6 +134,57 @@ class EmployeesTable
                         }
 
                         Notification::make()->title('تم تعيين النمط الخاص')->success()->send();
+                    }),
+                Action::make('moveToDay')
+                    ->label('نقل إلى النهار الثابت')
+                    ->color('gray')
+                    ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)
+                    ->schema([
+                        DatePicker::make('effective_on')->label('يسري من تاريخ')->native(false)->default(now())->required(),
+                        TextInput::make('starts_at')->label('بداية الدوام')->type('time')->required(),
+                        TextInput::make('ends_at')->label('نهاية الدوام')->type('time')->required(),
+                        CheckboxList::make('working_weekdays')->label('أيام العمل')->options(DayStaffResource::WEEKDAYS)->columns(4)->required(),
+                        Textarea::make('reason')->label('سبب النقل')->required()->maxLength(500),
+                    ])
+                    ->action(function (Employee $record, array $data): void {
+                        try {
+                            app(WorkTypeMover::class)->toDay(
+                                $record,
+                                [
+                                    'starts_at' => $data['starts_at'],
+                                    'ends_at' => $data['ends_at'],
+                                    'working_weekdays' => $data['working_weekdays'],
+                                ],
+                                CarbonImmutable::parse($data['effective_on']),
+                                $data['reason'],
+                            );
+                        } catch (ValidationException $exception) {
+                            Notification::make()->title('لم يُنقل الموظف')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
+
+                            return;
+                        }
+
+                        Notification::make()->title('تم نقل الموظف إلى النهار الثابت')->success()->send();
+                    }),
+                Action::make('deleteStaff')
+                    ->label('حذف')
+                    ->color('danger')
+                    ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)
+                    ->requiresConfirmation()
+                    ->modalDescription('يُخفى الموظف من القوائم والجداول، ويبقى سجله (الحضور والإجازات والنقاط) للمراجعة.')
+                    ->schema([
+                        Textarea::make('reason')->label('سبب الحذف')->required()->maxLength(500),
+                    ])
+                    ->action(function (Employee $record, array $data): void {
+                        try {
+                            app(EmployeeService::class)->delete($record, $data['reason']);
+                        } catch (ValidationException $exception) {
+                            Notification::make()->title('لم يُحذف الموظف')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
+
+                            return;
+                        }
+
+                        Notification::make()->title('تم حذف الموظف')->success()->send();
                     }),
                 Action::make('callSignPin')
                     ->label('تثبيت نداء')

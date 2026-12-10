@@ -13,18 +13,20 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 #[UseFactory(EmployeeFactory::class)]
 class Employee extends Model
 {
     /** @use HasFactory<EmployeeFactory> */
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     /** @var list<string> */
     protected $fillable = [
         'employee_number',
         'full_name',
         'job_title',
+        'phone',
         'department_id',
         'section_id',
         'work_type',

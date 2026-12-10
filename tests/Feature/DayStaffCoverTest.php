@@ -88,13 +88,38 @@ class DayStaffCoverTest extends TestCase
         $this->assertSame(8.0, (float) $cover->hours);
     }
 
-    public function test_only_day_staff_can_cover(): void
+    public function test_shift_staff_can_be_asked_to_cover(): void
     {
         $shiftWorker = Employee::factory()->create(['status' => EmployeeStatus::Active, 'work_type' => WorkType::Shift]);
 
-        $this->expectException(ValidationException::class);
+        $cover = app(CoverService::class)->request($shiftWorker, $this->group, $this->firstNight, CarbonImmutable::parse(self::START), 'تغطية', $this->user);
 
-        app(CoverService::class)->request($shiftWorker, $this->group, $this->firstNight, CarbonImmutable::parse(self::START), 'تغطية', $this->user);
+        $this->assertSame(CoverAssignment::STATUS_REQUESTED, $cover->status);
+    }
+
+    public function test_a_cover_that_clashes_with_the_roster_needs_confirmation(): void
+    {
+        $shiftWorker = Employee::factory()->create(['status' => EmployeeStatus::Active, 'work_type' => WorkType::Shift]);
+        $day = CarbonImmutable::parse(self::START);
+
+        app(GroupMembership::class)->assign($shiftWorker, $this->group, $day);
+        app(RosterGenerator::class)->generate($this->group, $day, $day, $this->user);
+
+        $service = app(CoverService::class);
+
+        $this->assertNotEmpty($service->baseScheduleConflicts($shiftWorker, $this->day, $day));
+
+        try {
+            $service->request($shiftWorker, $this->group, $this->day, $day, 'تغطية', $this->user);
+
+            $this->fail('A cover that clashes with the roster must need confirmation.');
+        } catch (ValidationException) {
+            $this->assertSame(0, CoverAssignment::query()->count());
+        }
+
+        $cover = $service->request($shiftWorker, $this->group, $this->day, $day, 'تغطية', $this->user, overBaseSchedule: true);
+
+        $this->assertSame(CoverAssignment::STATUS_REQUESTED, $cover->status);
     }
 
     public function test_an_approved_cover_appears_on_the_roster_as_cover(): void

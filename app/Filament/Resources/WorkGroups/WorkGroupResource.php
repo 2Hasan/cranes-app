@@ -3,17 +3,21 @@
 namespace App\Filament\Resources\WorkGroups;
 
 use App\Enums\AdminNavigation;
+use App\Enums\EmployeeStatus;
 use App\Filament\Resources\WorkGroups\Pages\ManageWorkGroups;
+use App\Models\Employee;
 use App\Models\GroupMinStaff;
 use App\Models\PatternVersion;
 use App\Models\ShiftType;
 use App\Models\WorkGroup;
+use App\Services\GroupMembership;
 use App\Services\PatternAssignments;
 use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -83,6 +87,55 @@ class WorkGroupResource extends Resource
                 EditAction::make()
                     ->label('تعديل')
                     ->visible(fn (): bool => auth()->user()?->can('groups.manage') ?? false),
+                Action::make('members')
+                    ->label('الأعضاء')
+                    ->color('gray')
+                    ->visible(fn (): bool => auth()->user()?->can('groups.manage') ?? false)
+                    ->schema(fn (WorkGroup $record): array => [
+                        Placeholder::make('current')
+                            ->label('الأعضاء الحاليون')
+                            ->content(fn (): string => self::membersText($record)),
+                        Select::make('employee_ids')
+                            ->label('أضف موظفين')
+                            ->multiple()
+                            ->searchable()
+                            ->options(fn (): array => self::availableEmployees())
+                            ->required()
+                            ->helperText('تظهر هنا نوبات فعّالة ليست في مجموعة حالياً.'),
+                        DatePicker::make('starts_on')
+                            ->label('يبدأ التعيين من')
+                            ->native(false)
+                            ->default(now())
+                            ->required(),
+                    ])
+                    ->action(function (WorkGroup $record, array $data): void {
+                        $added = 0;
+                        $skipped = [];
+
+                        foreach (Employee::query()->whereIn('id', $data['employee_ids'])->orderBy('full_name')->get() as $employee) {
+                            try {
+                                app(GroupMembership::class)->assign(
+                                    employee: $employee,
+                                    group: $record,
+                                    startsOn: CarbonImmutable::parse($data['starts_on']),
+                                    approver: auth()->user(),
+                                );
+                                $added++;
+                            } catch (ValidationException $exception) {
+                                $skipped[] = $employee->full_name;
+                            }
+                        }
+
+                        $notification = Notification::make()->title('أُضيف '.$added.' موظف إلى المجموعة');
+
+                        if ($skipped !== []) {
+                            $notification->body('لم يُضَف: '.implode('، ', $skipped))->warning();
+                        } else {
+                            $notification->success();
+                        }
+
+                        $notification->send();
+                    }),
                 Action::make('pattern')
                     ->label('نمط الدوام')
                     ->visible(fn (): bool => auth()->user()?->can('groups.manage') ?? false)
@@ -160,6 +213,38 @@ class WorkGroupResource extends Resource
             ->emptyStateHeading('لا توجد مجموعات بعد')
             ->emptyStateDescription('المجموعة فريق له جدول واحد. أنشئ مجموعة، ثم عيّن لها نمط دوام من زر «نمط الدوام».')
             ->emptyStateIcon(Heroicon::OutlinedUserGroup);
+    }
+
+    /** Active shift employees who are not placed in any group today. */
+    private static function availableEmployees(): array
+    {
+        $today = now()->toDateString();
+
+        return Employee::query()
+            ->shift()
+            ->where('status', EmployeeStatus::Active)
+            ->whereDoesntHave('groupAssignments', fn (Builder $assignments) => $assignments
+                ->whereDate('starts_on', '<=', $today)
+                ->where(fn (Builder $open) => $open->whereNull('ends_on')->orWhereDate('ends_on', '>=', $today)))
+            ->orderBy('full_name')
+            ->pluck('full_name', 'id')
+            ->all();
+    }
+
+    /** The names of the group's members today, for the members dialog. */
+    private static function membersText(WorkGroup $group): string
+    {
+        $today = now()->toDateString();
+
+        $names = Employee::query()
+            ->whereHas('groupAssignments', fn (Builder $assignments) => $assignments
+                ->where('work_group_id', $group->getKey())
+                ->whereDate('starts_on', '<=', $today)
+                ->where(fn (Builder $open) => $open->whereNull('ends_on')->orWhereDate('ends_on', '>=', $today)))
+            ->orderBy('full_name')
+            ->pluck('full_name');
+
+        return $names->isEmpty() ? 'لا يوجد أعضاء بعد.' : $names->implode('، ');
     }
 
     public static function getPages(): array

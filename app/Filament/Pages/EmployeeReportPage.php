@@ -6,6 +6,7 @@ use App\Enums\AdminNavigation;
 use App\Exports\EmployeeReportExport;
 use App\Models\Employee;
 use App\Services\EmployeeReport;
+use App\Services\EmployeeReportPdf;
 use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
@@ -78,6 +79,21 @@ class EmployeeReportPage extends Page
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('pdf')
+                ->label('تحميل PDF')
+                ->icon('heroicon-o-document-arrow-down')
+                ->visible(fn (): bool => $this->employee() !== null)
+                ->action(function () {
+                    $pdf = app(EmployeeReportPdf::class)->render($this->employee(), $this->from(), $this->to());
+
+                    return response()->streamDownload(
+                        function () use ($pdf): void {
+                            echo $pdf;
+                        },
+                        'employee-report-'.$this->employee()->employee_number.'-'.$this->from()->format('Y-m').'.pdf',
+                        ['Content-Type' => 'application/pdf'],
+                    );
+                }),
             Action::make('excel')
                 ->label('تصدير Excel')
                 ->icon('heroicon-o-arrow-down-tray')

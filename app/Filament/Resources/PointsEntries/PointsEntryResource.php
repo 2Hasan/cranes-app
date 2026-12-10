@@ -112,6 +112,31 @@ class PointsEntryResource extends Resource
                     }),
             ])
             ->recordActions([
+                Action::make('deleteEntry')
+                    ->label('حذف')
+                    ->color('danger')
+                    ->visible(fn (PointsLedgerEntry $record): bool => $record->kind === PointsLedgerEntry::KIND_EARN
+                        && $record->status !== PointsLedgerEntry::STATUS_REJECTED
+                        && ! PointsLedgerEntry::query()->where('idempotency_key', 'reverse:'.$record->idempotency_key)->exists()
+                        && (auth()->user()?->can('points.approve') ?? false))
+                    ->requiresConfirmation()
+                    ->modalDescription('القيد يبقى في السجل ويُلغى أثره بقيد عكسي. القيد المعلّق يُرفض مباشرة.')
+                    ->schema([
+                        Textarea::make('reason')->label('سبب الحذف')->required()->maxLength(500),
+                    ])
+                    ->action(function (PointsLedgerEntry $record, array $data): void {
+                        $wasPending = $record->status === PointsLedgerEntry::STATUS_PENDING;
+
+                        $reversal = app(PointsService::class)->reverseEarn($record->idempotency_key, auth()->user(), $data['reason']);
+
+                        if (! $wasPending && $reversal === null) {
+                            Notification::make()->title('هذا القيد عُكس من قبل')->warning()->send();
+
+                            return;
+                        }
+
+                        Notification::make()->title($wasPending ? 'تم رفض القيد المعلّق' : 'تم حذف القيد بقيد عكسي')->success()->send();
+                    }),
                 Action::make('approve')
                     ->label('اعتماد')
                     ->color('success')

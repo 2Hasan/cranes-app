@@ -36,6 +36,10 @@ class EmployeeForm
             TextInput::make('job_title')
                 ->label('المسمى الوظيفي')
                 ->maxLength(120),
+            TextInput::make('phone')
+                ->label('رقم الهاتف')
+                ->tel()
+                ->maxLength(30),
             Select::make('department_id')
                 ->label('الإدارة')
                 ->options(fn (): array => Department::query()->where('is_active', true)->orderBy('name')->pluck('name', 'id')->all())

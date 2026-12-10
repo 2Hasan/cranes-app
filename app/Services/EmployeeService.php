@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\WorkGroup;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class EmployeeService
 {
@@ -15,6 +16,7 @@ class EmployeeService
         'employee_number',
         'full_name',
         'job_title',
+        'phone',
         'department_id',
         'section_id',
         'work_type',
@@ -75,6 +77,33 @@ class EmployeeService
             }
 
             return $employee;
+        });
+    }
+
+    /**
+     * Soft-deletes an employee: the row and its history stay, but the employee leaves every list and roster.
+     * Open group placements end today. The reason is required and goes into the audit log.
+     */
+    public function delete(Employee $employee, string $reason): void
+    {
+        if (blank($reason)) {
+            throw ValidationException::withMessages(['reason' => 'اكتب سبب الحذف.']);
+        }
+
+        DB::transaction(function () use ($employee, $reason): void {
+            $employee->groupAssignments()
+                ->whereNull('ends_on')
+                ->whereDate('starts_on', '<=', now()->toDateString())
+                ->update(['ends_on' => now()->toDateString()]);
+
+            $this->audit->record(
+                action: 'employee.delete',
+                subject: $employee,
+                before: $employee->only(self::AUDITED_FIELDS),
+                reason: $reason,
+            );
+
+            $employee->delete();
         });
     }
 

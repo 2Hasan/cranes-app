@@ -40,7 +40,7 @@ class PointsService
 
         $auto = (bool) $task->approves_automatically;
 
-        return DB::transaction(function () use ($employee, $task, $operationDate, $key, $sourceType, $sourceId, $reference, $by, $note, $auto): PointsLedgerEntry {
+        $entry = DB::transaction(function () use ($employee, $task, $operationDate, $key, $sourceType, $sourceId, $reference, $by, $note, $auto): PointsLedgerEntry {
             return PointsLedgerEntry::query()->create([
                 'employee_id' => $employee->getKey(),
                 'points_task_id' => $task->getKey(),
@@ -59,6 +59,20 @@ class PointsService
                 'created_at' => now(),
             ]);
         });
+
+        if ($auto) {
+            $this->refreshRewards($employee);
+        }
+
+        return $entry;
+    }
+
+    /**
+     * Opens the reward claims the employee's balance now reaches. Rewards are checked whenever points become approved.
+     */
+    private function refreshRewards(Employee $employee): void
+    {
+        app(RewardService::class)->refreshEligibility($employee, CarbonImmutable::today());
     }
 
     /**
@@ -97,6 +111,8 @@ class PointsService
         ]);
 
         $this->audit->record(action: 'points.approve', subject: $entry);
+
+        $this->refreshRewards($entry->employee);
 
         return $entry;
     }
@@ -137,7 +153,7 @@ class PointsService
             return null;
         }
 
-        return DB::transaction(function () use ($earn, $key, $by, $reason): PointsLedgerEntry {
+        $reversal = DB::transaction(function () use ($earn, $key, $by, $reason): PointsLedgerEntry {
             $reversal = PointsLedgerEntry::query()->create([
                 'employee_id' => $earn->employee_id,
                 'points_task_id' => $earn->points_task_id,
@@ -160,6 +176,10 @@ class PointsService
 
             return $reversal;
         });
+
+        app(RewardService::class)->withdrawUncovered($earn->employee, $by);
+
+        return $reversal;
     }
 
     /**

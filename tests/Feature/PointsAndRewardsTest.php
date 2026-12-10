@@ -189,10 +189,16 @@ class PointsAndRewardsTest extends TestCase
         $points->approve($points->earn($this->employee, $task, now()->toImmutable(), 'test:e2', by: $manager), $manager);
 
         $rewards = app(RewardService::class);
-        $claims = $rewards->refreshEligibility($this->employee, now()->toImmutable());
+
+        // Approving the second earning already opened the claim, so the check finds nothing new.
+        $this->assertCount(0, $rewards->refreshEligibility($this->employee, now()->toImmutable()));
+
+        $claims = PointClaim::query()
+            ->where('employee_id', $this->employee->getKey())
+            ->where('status', PointClaim::STATUS_ELIGIBLE)
+            ->get();
 
         $this->assertCount(1, $claims);
-        $this->assertSame(PointClaim::STATUS_ELIGIBLE, $claims->first()->status);
 
         $claim = $rewards->request($claims->first());
         $rewards->approve($claim, $manager);

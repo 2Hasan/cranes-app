@@ -18,7 +18,6 @@
                 </p>
                 <p class="text-sm text-gray-500" dir="ltr">{{ $report['period']['from'] }} – {{ $report['period']['to'] }}</p>
             </div>
-            <button type="button" onclick="window.print()" class="rounded-lg bg-gray-900 px-4 py-2 text-sm text-white dark:bg-white dark:text-gray-900">طباعة</button>
         </div>
 
         <div class="grid grid-cols-2 gap-4 md:grid-cols-4">

@@ -107,10 +107,6 @@ class LeaveRequests
 
         $type = $request->leaveType;
 
-        if ($type->has_balance && $request->days > 0 && $this->ledger->balance($request->employee, $type) < $request->days) {
-            throw ValidationException::withMessages(['days' => 'رصيد الإجازة لا يكفي لهذا الطلب.']);
-        }
-
         $warnings = $this->availability->warnings($request);
 
         if ($warnings !== [] && blank($exceptionReason)) {

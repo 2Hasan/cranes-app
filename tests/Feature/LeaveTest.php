@@ -137,13 +137,14 @@ class LeaveTest extends TestCase
         $this->assertSame(27, app(LeaveLedger::class)->balance($this->employee, $this->annual));
     }
 
-    public function test_a_leave_larger_than_the_balance_is_refused(): void
+    public function test_a_leave_larger_than_the_balance_is_not_refused(): void
     {
         app(LeaveLedger::class)->accrueAnnual($this->employee, $this->annual, 2027);
 
-        $this->expectException(ValidationException::class);
+        $request = app(LeaveRequests::class)->approve($this->leave($this->annual, '2027-02-01', '2027-03-05'), $this->user);
 
-        app(LeaveRequests::class)->approve($this->leave($this->annual, '2027-02-01', '2027-03-05'), $this->user);
+        $this->assertSame(LeaveRequest::STATUS_APPROVED, $request->status);
+        $this->assertLessThan(0, app(LeaveLedger::class)->balance($this->employee, $this->annual));
     }
 
     public function test_overlapping_active_requests_are_refused(): void
