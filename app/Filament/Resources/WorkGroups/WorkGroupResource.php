@@ -59,6 +59,12 @@ class WorkGroupResource extends Resource
             Toggle::make('is_active')
                 ->label('مفعّلة')
                 ->default(true),
+            TextInput::make('max_concurrent_leaves')
+                ->label('الحد الأقصى للمجازين في اليوم')
+                ->helperText('مثال: 17 موظفاً والحد الأدنى 15 يعني الحد 2. اتركه فارغاً لاستخدام الحد الافتراضي من إعدادات الموارد.')
+                ->numeric()
+                ->minValue(0)
+                ->nullable(),
         ]);
     }
 
@@ -95,24 +101,50 @@ class WorkGroupResource extends Resource
                         Placeholder::make('current')
                             ->label('الأعضاء الحاليون')
                             ->content(fn (): string => self::membersText($record)),
+                        Select::make('remove_ids')
+                            ->label('أخرج من المجموعة')
+                            ->multiple()
+                            ->searchable()
+                            ->options(fn (): array => self::currentMemberOptions($record))
+                            ->helperText('يخرج الموظف من المجموعة من تاريخ الإخراج.'),
+                        DatePicker::make('ends_on')
+                            ->label('تاريخ الإخراج')
+                            ->native(false)
+                            ->default(now()),
                         Select::make('employee_ids')
                             ->label('أضف موظفين')
                             ->multiple()
                             ->searchable()
                             ->options(fn (): array => self::availableEmployees())
-                            ->required()
                             ->helperText('تظهر هنا نوبات فعّالة ليست في مجموعة حالياً.'),
                         DatePicker::make('starts_on')
                             ->label('يبدأ التعيين من')
                             ->native(false)
-                            ->default(now())
-                            ->required(),
+                            ->default(now()),
                     ])
                     ->action(function (WorkGroup $record, array $data): void {
+                        $removed = 0;
+
+                        try {
+                            foreach (Employee::query()->whereIn('id', $data['remove_ids'] ?? [])->orderBy('full_name')->get() as $employee) {
+                                app(GroupMembership::class)->release(
+                                    $employee,
+                                    $record,
+                                    CarbonImmutable::parse($data['ends_on'] ?? now()->toDateString()),
+                                    'إخراج من شاشة المجموعة',
+                                );
+                                $removed++;
+                            }
+                        } catch (ValidationException $exception) {
+                            Notification::make()->title('لم يُخرج الموظف')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
+
+                            return;
+                        }
+
                         $added = 0;
                         $skipped = [];
 
-                        foreach (Employee::query()->whereIn('id', $data['employee_ids'])->orderBy('full_name')->get() as $employee) {
+                        foreach (Employee::query()->whereIn('id', $data['employee_ids'] ?? [])->orderBy('full_name')->get() as $employee) {
                             try {
                                 app(GroupMembership::class)->assign(
                                     employee: $employee,
@@ -126,7 +158,7 @@ class WorkGroupResource extends Resource
                             }
                         }
 
-                        $notification = Notification::make()->title('أُضيف '.$added.' موظف إلى المجموعة');
+                        $notification = Notification::make()->title('أُضيف '.$added.' وأُخرج '.$removed.' من المجموعة');
 
                         if ($skipped !== []) {
                             $notification->body('لم يُضَف: '.implode('، ', $skipped))->warning();
@@ -213,6 +245,21 @@ class WorkGroupResource extends Resource
             ->emptyStateHeading('لا توجد مجموعات بعد')
             ->emptyStateDescription('المجموعة فريق له جدول واحد. أنشئ مجموعة، ثم عيّن لها نمط دوام من زر «نمط الدوام».')
             ->emptyStateIcon(Heroicon::OutlinedUserGroup);
+    }
+
+    /** Members of the group today, for the removal picker. */
+    private static function currentMemberOptions(WorkGroup $group): array
+    {
+        $today = now()->toDateString();
+
+        return Employee::query()
+            ->whereHas('groupAssignments', fn (Builder $assignments) => $assignments
+                ->where('work_group_id', $group->getKey())
+                ->whereDate('starts_on', '<=', $today)
+                ->where(fn (Builder $open) => $open->whereNull('ends_on')->orWhereDate('ends_on', '>=', $today)))
+            ->orderBy('full_name')
+            ->pluck('full_name', 'id')
+            ->all();
     }
 
     /** Active shift employees who are not placed in any group today. */

@@ -13,7 +13,12 @@
         @foreach ($month['days'] as $day)
             <div class="min-h-24 bg-white p-2 dark:bg-gray-900 {{ $day['inMonth'] ? '' : 'opacity-40' }} {{ $day['overLimit'] ? 'ring-2 ring-inset ring-red-500' : '' }}">
                 <div class="flex items-center justify-between">
-                    <span class="font-semibold" dir="ltr">{{ \Carbon\CarbonImmutable::parse($day['date'])->day }}</span>
+                    <span class="flex items-center gap-1">
+                        <span class="font-semibold" dir="ltr">{{ \Carbon\CarbonImmutable::parse($day['date'])->day }}</span>
+                        @if ($day['overLimit'])
+                            <span class="rounded bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold text-white">تحذير</span>
+                        @endif
+                    </span>
                     @if ($month['limit'] !== null)
                         <span class="text-xs text-gray-500" dir="ltr">{{ $day['count'] }}/{{ $month['limit'] }}</span>
                     @endif
@@ -32,7 +37,12 @@
         @forelse (collect($month['days'])->filter(fn (array $day): bool => $day['inMonth'] && $day['count'] > 0) as $day)
             <div class="rounded-xl bg-white p-3 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10 {{ $day['overLimit'] ? 'ring-2 ring-inset ring-red-500' : '' }}">
                 <div class="flex items-center justify-between">
-                    <span class="font-semibold" dir="ltr">{{ \Carbon\CarbonImmutable::parse($day['date'])->format('Y-m-d') }}</span>
+                    <span class="flex items-center gap-2">
+                        <span class="font-semibold" dir="ltr">{{ \Carbon\CarbonImmutable::parse($day['date'])->format('Y-m-d') }}</span>
+                        @if ($day['overLimit'])
+                            <span class="rounded bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold text-white">تحذير</span>
+                        @endif
+                    </span>
                     @if ($month['limit'] !== null)
                         <span class="text-xs text-gray-500" dir="ltr">{{ $day['count'] }}/{{ $month['limit'] }}</span>
                     @endif

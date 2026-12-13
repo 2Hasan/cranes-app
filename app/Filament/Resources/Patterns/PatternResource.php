@@ -4,15 +4,19 @@ namespace App\Filament\Resources\Patterns;
 
 use App\Enums\AdminNavigation;
 use App\Filament\Resources\Patterns\Pages\ManagePatterns;
+use App\Models\EmployeePatternOverride;
+use App\Models\GroupPattern;
 use App\Models\Pattern;
 use App\Models\ShiftType;
 use App\Services\PatternAssignments;
 use BackedEnum;
+use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Schema;
@@ -96,6 +100,29 @@ class PatternResource extends Resource
                             ])->all() ?? [],
                     ])
                     ->using(fn (Pattern $record, array $data): Pattern => self::save($record, $data)),
+                Action::make('deletePattern')
+                    ->label('حذف')
+                    ->color('danger')
+                    ->visible(fn (): bool => auth()->user()?->can('patterns.manage') ?? false)
+                    ->requiresConfirmation()
+                    ->modalDescription('يُحذف النمط وكل إصداراته. لا يُحذف نمط مستخدم في مجموعة أو في نمط خاص.')
+                    ->action(function (Pattern $record): void {
+                        $versionIds = $record->versions()->pluck('id');
+
+                        $inUse = GroupPattern::query()->whereIn('pattern_version_id', $versionIds)->exists()
+                            || EmployeePatternOverride::query()->whereIn('pattern_version_id', $versionIds)->exists();
+
+                        if ($inUse) {
+                            Notification::make()->title('لم يُحذف النمط')->body('النمط مستخدم في مجموعة أو في نمط خاص. أزله من المجموعات أولاً.')->danger()->persistent()->send();
+
+                            return;
+                        }
+
+                        $record->versions()->delete();
+                        $record->delete();
+
+                        Notification::make()->title('تم حذف النمط')->success()->send();
+                    }),
             ]);
     }
 

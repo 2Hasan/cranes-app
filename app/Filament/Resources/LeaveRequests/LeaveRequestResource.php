@@ -3,11 +3,15 @@
 namespace App\Filament\Resources\LeaveRequests;
 
 use App\Enums\AdminNavigation;
+use App\Exports\TabularExport;
 use App\Filament\Resources\LeaveRequests\Pages\ManageLeaveRequests;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
+use App\Services\AuditLogger;
+use App\Services\LeaveReport;
 use App\Services\LeaveRequests as LeaveRequestService;
+use App\Services\TabularReportPdf;
 use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
@@ -25,6 +29,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Validation\ValidationException;
+use Maatwebsite\Excel\Facades\Excel;
 use UnitEnum;
 
 class LeaveRequestResource extends Resource
@@ -92,6 +97,7 @@ class LeaveRequestResource extends Resource
                     ->default(LeaveRequest::STATUS_REQUESTED),
             ])
             ->headerActions([
+                ...self::reportActions(),
                 Action::make('submit')
                     ->label('طلب إجازة')
                     ->icon('heroicon-o-plus')
@@ -216,6 +222,28 @@ class LeaveRequestResource extends Resource
 
                         Notification::make()->title('تم إلغاء الطلب')->success()->send();
                     }),
+                Action::make('deleteRequest')
+                    ->label('حذف')
+                    ->color('danger')
+                    ->visible(fn (LeaveRequest $record): bool => in_array($record->status, [LeaveRequest::STATUS_REQUESTED, LeaveRequest::STATUS_REJECTED, LeaveRequest::STATUS_CANCELLED], true)
+                        && (auth()->user()?->can('leave.approve') ?? false))
+                    ->requiresConfirmation()
+                    ->modalDescription('يُحذف الطلب نهائياً. الطلب المعتمد يُلغى بدلاً من حذفه ليبقى أثره في الرصيد.')
+                    ->action(function (LeaveRequest $record): void {
+                        app(AuditLogger::class)->record(
+                            action: 'leave.delete',
+                            subject: $record,
+                            before: [
+                                'status' => $record->status,
+                                'starts_on' => $record->starts_on->toDateString(),
+                                'ends_on' => $record->ends_on->toDateString(),
+                            ],
+                        );
+
+                        $record->delete();
+
+                        Notification::make()->title('تم حذف الطلب')->success()->send();
+                    }),
                 Action::make('attachments')
                     ->label('المرفقات')
                     ->color('gray')
@@ -248,6 +276,53 @@ class LeaveRequestResource extends Resource
     public static function canCreate(): bool
     {
         return false;
+    }
+
+    /**
+     * The all-employees leave report as a PDF and as Excel, for a chosen period (the current month by default).
+     *
+     * @return list<Action>
+     */
+    private static function reportActions(): array
+    {
+        $period = fn (): array => [
+            DatePicker::make('from')->label('من')->native(false)->default(now()->startOfMonth()->toDateString())->required(),
+            DatePicker::make('to')->label('إلى')->native(false)->default(now()->endOfMonth()->toDateString())->required(),
+        ];
+
+        return [
+            Action::make('reportPdf')
+                ->label('تقرير الإجازات PDF')
+                ->color('gray')
+                ->visible(fn (): bool => auth()->user()?->can('leave.approve') ?? false)
+                ->schema($period())
+                ->action(function (array $data) {
+                    $from = CarbonImmutable::parse($data['from']);
+                    $to = CarbonImmutable::parse($data['to']);
+                    $report = app(LeaveReport::class)->build($from, $to);
+
+                    $pdf = app(TabularReportPdf::class)->render(
+                        'تقرير الإجازات',
+                        $from->toDateString().' – '.$to->toDateString(),
+                        $report['headings'],
+                        $report['rows'],
+                    );
+
+                    return response()->streamDownload(function () use ($pdf): void {
+                        echo $pdf;
+                    }, 'leave-report-'.$from->format('Y-m-d').'.pdf', ['Content-Type' => 'application/pdf']);
+                }),
+            Action::make('reportExcel')
+                ->label('تقرير الإجازات Excel')
+                ->color('gray')
+                ->visible(fn (): bool => auth()->user()?->can('leave.approve') ?? false)
+                ->schema($period())
+                ->action(function (array $data) {
+                    $report = app(LeaveReport::class)->build(CarbonImmutable::parse($data['from']), CarbonImmutable::parse($data['to']));
+
+                    return Excel::download(new TabularExport($report['headings'], $report['rows']), 'leave-report.xlsx');
+                }),
+        ];
     }
 
     /** An hourly leave type is one measured in hours; its request has no end date. */

@@ -6,7 +6,6 @@ use App\Enums\AdminNavigation;
 use App\Enums\EmployeeStatus;
 use App\Enums\WorkType;
 use App\Filament\Resources\DayStaff\Pages\ManageDayStaff;
-use App\Models\DayAttendance;
 use App\Models\DaySchedule;
 use App\Models\Employee;
 use App\Models\WorkGroup;
@@ -22,7 +21,6 @@ use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
-use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -107,22 +105,6 @@ class DayStaffResource extends Resource
                         'working_weekdays' => $record->daySchedule?->working_weekdays ?? [],
                     ])
                     ->using(fn (Employee $record, array $data): Employee => self::save($record, $data)),
-                Action::make('attendance')
-                    ->label('تسجيل حضور')
-                    ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)
-                    ->schema([
-                        DatePicker::make('attendance_date')->label('التاريخ')->native(false)->default(now())->required(),
-                        Toggle::make('present')->label('حاضر')->default(true),
-                        TextInput::make('note')->label('ملاحظة')->maxLength(500),
-                    ])
-                    ->action(function (Employee $record, array $data): void {
-                        DayAttendance::query()->updateOrCreate(
-                            ['employee_id' => $record->getKey(), 'attendance_date' => CarbonImmutable::parse($data['attendance_date'])->toDateString()],
-                            ['present' => (bool) $data['present'], 'note' => $data['note'] ?? null, 'recorded_by' => auth()->id()],
-                        );
-
-                        Notification::make()->title('تم تسجيل الحضور')->success()->send();
-                    }),
                 Action::make('moveToShift')
                     ->label('نقل إلى النوبات')
                     ->color('gray')

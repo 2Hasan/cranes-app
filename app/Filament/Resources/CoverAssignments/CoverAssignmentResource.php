@@ -4,12 +4,15 @@ namespace App\Filament\Resources\CoverAssignments;
 
 use App\Enums\AdminNavigation;
 use App\Enums\EmployeeStatus;
+use App\Exports\TabularExport;
 use App\Filament\Resources\CoverAssignments\Pages\ManageCoverAssignments;
 use App\Models\CoverAssignment;
 use App\Models\Employee;
 use App\Models\ShiftType;
 use App\Models\WorkGroup;
+use App\Services\CoverReport;
 use App\Services\CoverService;
+use App\Services\TabularReportPdf;
 use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
@@ -26,6 +29,7 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Validation\ValidationException;
+use Maatwebsite\Excel\Facades\Excel;
 use UnitEnum;
 
 /**
@@ -79,6 +83,7 @@ class CoverAssignmentResource extends Resource
                     ->formatStateUsing(fn (string $state): string => self::statusLabel($state)),
             ])
             ->headerActions([
+                ...self::reportActions(),
                 Action::make('request')
                     ->label('طلب تغطية')
                     ->visible(fn (): bool => auth()->user()?->can('cover.manage') ?? false)
@@ -221,6 +226,53 @@ class CoverAssignmentResource extends Resource
     public static function canCreate(): bool
     {
         return false;
+    }
+
+    /**
+     * The cover and overtime report for every employee, as a PDF and as Excel, for a chosen period (this month by default).
+     *
+     * @return list<Action>
+     */
+    private static function reportActions(): array
+    {
+        $period = fn (): array => [
+            DatePicker::make('from')->label('من')->native(false)->default(now()->startOfMonth()->toDateString())->required(),
+            DatePicker::make('to')->label('إلى')->native(false)->default(now()->endOfMonth()->toDateString())->required(),
+        ];
+
+        return [
+            Action::make('reportPdf')
+                ->label('تقرير التغطية PDF')
+                ->color('gray')
+                ->visible(fn (): bool => auth()->user()?->can('cover.manage') ?? false)
+                ->schema($period())
+                ->action(function (array $data) {
+                    $from = CarbonImmutable::parse($data['from']);
+                    $to = CarbonImmutable::parse($data['to']);
+                    $report = app(CoverReport::class)->build($from, $to);
+
+                    $pdf = app(TabularReportPdf::class)->render(
+                        'تقرير التغطية والعمل الإضافي',
+                        $from->toDateString().' – '.$to->toDateString(),
+                        $report['headings'],
+                        $report['rows'],
+                    );
+
+                    return response()->streamDownload(function () use ($pdf): void {
+                        echo $pdf;
+                    }, 'cover-report-'.$from->format('Y-m-d').'.pdf', ['Content-Type' => 'application/pdf']);
+                }),
+            Action::make('reportExcel')
+                ->label('تقرير التغطية Excel')
+                ->color('gray')
+                ->visible(fn (): bool => auth()->user()?->can('cover.manage') ?? false)
+                ->schema($period())
+                ->action(function (array $data) {
+                    $report = app(CoverReport::class)->build(CarbonImmutable::parse($data['from']), CarbonImmutable::parse($data['to']));
+
+                    return Excel::download(new TabularExport($report['headings'], $report['rows']), 'cover-report.xlsx');
+                }),
+        ];
     }
 
     /** Every active employee, labelled with their work type so the supervisor sees which kind they are. */

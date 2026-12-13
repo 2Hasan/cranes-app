@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\CallSignUsage;
 use App\Models\Roster;
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
@@ -77,6 +78,37 @@ class RosterVersioner
             );
 
             return $draft;
+        });
+    }
+
+    /**
+     * Deletes a roster that was never approved, with its versions, entries and call-sign usage.
+     */
+    public function deleteDraft(Roster $roster, User $by): void
+    {
+        if ($roster->versions()->where('status', RosterVersion::STATUS_APPROVED)->exists()) {
+            throw ValidationException::withMessages(['roster' => 'الجدول معتمد في نسخة سابقة، ولا يمكن حذفه.']);
+        }
+
+        DB::transaction(function () use ($roster, $by): void {
+            $versionIds = $roster->versions()->pluck('id');
+            $entryIds = RosterEntry::query()->whereIn('roster_version_id', $versionIds)->pluck('id');
+
+            CallSignUsage::query()->whereIn('roster_entry_id', $entryIds)->delete();
+            RosterEntry::query()->whereIn('id', $entryIds)->delete();
+            RosterVersion::query()->whereIn('id', $versionIds)->delete();
+
+            $this->audit->record(
+                action: 'roster.delete_draft',
+                subject: $roster,
+                before: [
+                    'period_start' => $roster->period_start->toDateString(),
+                    'period_end' => $roster->period_end->toDateString(),
+                    'by' => $by->getKey(),
+                ],
+            );
+
+            $roster->delete();
         });
     }
 

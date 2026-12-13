@@ -215,6 +215,25 @@ class PointsService
         });
     }
 
+    /**
+     * Corrects a manual addition. The old entry is rejected while pending, or reversed once approved, and a new
+     * pending entry replaces it with the new task, date and note, so the ledger keeps its history.
+     */
+    public function correctManual(PointsLedgerEntry $entry, PointsTask $task, CarbonImmutable $operationDate, ?string $note, User $by): PointsLedgerEntry
+    {
+        if ($entry->kind !== PointsLedgerEntry::KIND_EARN || ! str_starts_with((string) $entry->idempotency_key, 'manual:')) {
+            throw ValidationException::withMessages(['entry' => 'يمكن تعديل الإضافات اليدوية فقط.']);
+        }
+
+        if ($entry->status === PointsLedgerEntry::STATUS_PENDING) {
+            $this->reject($entry, $by, 'استُبدل بتعديل على القيد');
+        } else {
+            $this->reverseEarn($entry->idempotency_key, $by, 'استُبدل بتعديل على القيد');
+        }
+
+        return $this->manual([$entry->employee], $task, $operationDate, $note, $by)->first();
+    }
+
     /** Available points: approved entries of every kind, signed. */
     public function balance(Employee $employee): int
     {

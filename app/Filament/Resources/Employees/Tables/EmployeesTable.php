@@ -83,15 +83,21 @@ class EmployeesTable
                     ->options(EmployeeStatus::class),
                 SelectFilter::make('group')
                     ->label('المجموعة')
-                    ->options(fn (): array => WorkGroup::query()->orderBy('name')->pluck('name', 'id')->all())
-                    ->query(fn (Builder $query, array $data): Builder => filled($data['value'] ?? null)
+                    ->options(fn (): array => ['none' => 'غير مرتبط بمجموعة'] + WorkGroup::query()->orderBy('name')->pluck('name', 'id')->all())
+                    ->query(fn (Builder $query, array $data): Builder => ($data['value'] ?? null) === 'none'
+                        ? $query->whereDoesntHave('groupAssignments', fn (Builder $assignments) => $assignments
+                            ->whereDate('starts_on', '<=', now()->toDateString())
+                            ->where(fn (Builder $open) => $open
+                                ->whereNull('ends_on')
+                                ->orWhereDate('ends_on', '>=', now()->toDateString())))
+                        : (filled($data['value'] ?? null)
                         ? $query->whereHas('groupAssignments', fn (Builder $assignments) => $assignments
                             ->where('work_group_id', $data['value'])
                             ->whereDate('starts_on', '<=', now()->toDateString())
                             ->where(fn (Builder $open) => $open
                                 ->whereNull('ends_on')
                                 ->orWhereDate('ends_on', '>=', now()->toDateString())))
-                        : $query),
+                        : $query)),
             ])
             ->recordActions([
                 EditAction::make()

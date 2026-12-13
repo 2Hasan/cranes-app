@@ -33,11 +33,11 @@ class PointsEntryResource extends Resource
 
     protected static ?string $slug = 'points-entries';
 
-    protected static ?string $modelLabel = 'قيد نقاط';
+    protected static ?string $modelLabel = 'إضافة نقاط';
 
-    protected static ?string $pluralModelLabel = 'قيود النقاط';
+    protected static ?string $pluralModelLabel = 'إضافة النقاط';
 
-    protected static ?string $navigationLabel = 'قيود النقاط';
+    protected static ?string $navigationLabel = 'إضافة النقاط';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedListBullet;
 
@@ -112,6 +112,46 @@ class PointsEntryResource extends Resource
                     }),
             ])
             ->recordActions([
+                Action::make('editEntry')
+                    ->label('تعديل')
+                    ->color('gray')
+                    ->visible(fn (PointsLedgerEntry $record): bool => $record->kind === PointsLedgerEntry::KIND_EARN
+                        && str_starts_with((string) $record->idempotency_key, 'manual:')
+                        && $record->status !== PointsLedgerEntry::STATUS_REJECTED
+                        && ! PointsLedgerEntry::query()->where('idempotency_key', 'reverse:'.$record->idempotency_key)->exists()
+                        && (auth()->user()?->can('points.manage') ?? false))
+                    ->fillForm(fn (PointsLedgerEntry $record): array => [
+                        'points_task_id' => $record->points_task_id,
+                        'operation_date' => $record->operation_date->toDateString(),
+                        'note' => $record->note,
+                    ])
+                    ->schema([
+                        Select::make('points_task_id')
+                            ->label('المهمة')
+                            ->options(fn (): array => PointsTask::query()->where('is_active', true)->where('source', 'manual')->pluck('name', 'id')->all())
+                            ->required(),
+                        DatePicker::make('operation_date')->label('تاريخ التنفيذ')->native(false)->required(),
+                        Textarea::make('note')->label('ملاحظة')->maxLength(500),
+                    ])
+                    ->requiresConfirmation()
+                    ->modalDescription('يُلغى القيد السابق بقيد عكسي (أو يُرفض إن كان معلقاً)، ويُنشأ قيد جديد بانتظار الاعتماد.')
+                    ->action(function (PointsLedgerEntry $record, array $data): void {
+                        try {
+                            app(PointsService::class)->correctManual(
+                                $record,
+                                PointsTask::query()->findOrFail($data['points_task_id']),
+                                CarbonImmutable::parse($data['operation_date']),
+                                $data['note'] ?? null,
+                                auth()->user(),
+                            );
+                        } catch (ValidationException $exception) {
+                            Notification::make()->title('لم يُعدَّل القيد')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
+
+                            return;
+                        }
+
+                        Notification::make()->title('تم تعديل القيد، والجديد بانتظار الاعتماد')->success()->send();
+                    }),
                 Action::make('deleteEntry')
                     ->label('حذف')
                     ->color('danger')
