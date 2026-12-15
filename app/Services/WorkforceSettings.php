@@ -21,7 +21,6 @@ class WorkforceSettings
         'leave_carry_over_cap_days' => 10,
         'default_concurrent_leave_limit' => 2,
         'reward_near_threshold_percent' => 80,
-        'share_sheet_supervisor_label' => 'مشرف النوبة',
         'call_sign_mode' => 'per_employee',
         'call_sign_duplicate_rule' => true,
     ];

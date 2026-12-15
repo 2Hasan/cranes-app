@@ -302,6 +302,82 @@ class RequestChecklistTest extends TestCase
         $this->assertCount(Employee::query()->count(), $report['rows']);
     }
 
+    public function test_assigning_a_shift_to_someone_on_approved_leave_cancels_that_leave(): void
+    {
+        $this->actingAs($this->admin);
+        [$roster, $employees] = $this->draftRoster([['shift_type_id' => $this->day->getKey(), 'off_label' => null]], people: 1, days: 1);
+        $annual = LeaveType::query()->where('code', 'annual')->firstOrFail();
+        $before = app(LeaveLedger::class)->balance($employees[0], $annual);
+
+        $leave = app(LeaveRequests::class)->submit($employees[0], $annual, CarbonImmutable::parse(self::START), CarbonImmutable::parse(self::START), null, $this->admin, []);
+        app(LeaveRequests::class)->approve($leave, $this->admin);
+
+        $entry = $this->entryOf($roster, $employees[0], self::START);
+        $this->assertSame(RosterEntry::STATUS_LEAVE, $entry->status);
+
+        app(RosterEditor::class)->setShift($entry, $this->day, 'تغطية');
+
+        $this->assertSame(LeaveRequest::STATUS_CANCELLED, $leave->fresh()->status);
+        $this->assertSame(RosterEntry::STATUS_SCHEDULED, $entry->fresh()->status);
+        $this->assertSame($before, app(LeaveLedger::class)->balance($employees[0], $annual));
+    }
+
+    public function test_a_swap_that_gives_a_leave_day_a_shift_cancels_that_leave(): void
+    {
+        $this->actingAs($this->admin);
+        [$roster, $employees] = $this->draftRoster([['shift_type_id' => $this->day->getKey(), 'off_label' => null]], people: 2, days: 1);
+        $annual = LeaveType::query()->where('code', 'annual')->firstOrFail();
+
+        $leave = app(LeaveRequests::class)->submit($employees[0], $annual, CarbonImmutable::parse(self::START), CarbonImmutable::parse(self::START), null, $this->admin, []);
+        app(LeaveRequests::class)->approve($leave, $this->admin);
+
+        $onLeave = $this->entryOf($roster, $employees[0], self::START);
+        $working = $this->entryOf($roster, $employees[1], self::START);
+
+        app(RosterEditor::class)->swap($onLeave, $working, 'تبديل');
+
+        $this->assertSame(LeaveRequest::STATUS_CANCELLED, $leave->fresh()->status);
+        $this->assertSame(RosterEntry::STATUS_SCHEDULED, $onLeave->fresh()->status);
+    }
+
+    public function test_a_change_that_breaks_rest_keeps_the_leave(): void
+    {
+        $this->actingAs($this->admin);
+        $lastNight = ShiftType::query()->where('code', 'last_night')->firstOrFail();
+        [$roster, $employees] = $this->draftRoster([
+            ['shift_type_id' => $lastNight->getKey(), 'off_label' => null],
+            ['shift_type_id' => $this->day->getKey(), 'off_label' => null],
+        ], people: 1, days: 2);
+        $annual = LeaveType::query()->where('code', 'annual')->firstOrFail();
+        $nextDay = CarbonImmutable::parse(self::START)->addDay();
+
+        $leave = app(LeaveRequests::class)->submit($employees[0], $annual, $nextDay, $nextDay, null, $this->admin, []);
+        app(LeaveRequests::class)->approve($leave, $this->admin);
+
+        $entry = $this->entryOf($roster, $employees[0], $nextDay->toDateString());
+
+        try {
+            app(RosterEditor::class)->setShift($entry, $this->day, 'محاولة');
+            $this->fail('A last night followed by a day shift must be refused.');
+        } catch (ValidationException) {
+            // The rest rule refuses the change, as expected.
+        }
+
+        $this->assertSame(LeaveRequest::STATUS_APPROVED, $leave->fresh()->status);
+        $this->assertSame(RosterEntry::STATUS_LEAVE, $entry->fresh()->status);
+    }
+
+    public function test_the_daily_sheet_has_no_supervisor_line_or_covers_box(): void
+    {
+        [$roster] = $this->draftRoster([['shift_type_id' => $this->day->getKey(), 'off_label' => null]], people: 1, days: 1);
+        app(RosterApprover::class)->approve($roster->latestVersion(), $this->admin);
+
+        $html = view('reports.daily-sheet-body', ['sheet' => app(DailySheet::class)->build(CarbonImmutable::parse(self::START))])->render();
+
+        $this->assertStringNotContainsString('مشرف النوبة', $html);
+        $this->assertStringNotContainsString('التغطيات', $html);
+    }
+
     public function test_the_points_pages_use_the_new_wording(): void
     {
         $this->actingAs($this->admin)

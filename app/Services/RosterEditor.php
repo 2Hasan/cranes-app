@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Employee;
+use App\Models\LeaveRequest;
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
 use App\Models\ShiftType;
@@ -25,8 +26,14 @@ class RosterEditor
 
     public function setShift(RosterEntry $entry, ?ShiftType $shift, ?string $reason = null): RosterEntry
     {
-        return $this->edit($entry->version, $entry->employee_id, $reason, 'roster.edit_shift', function () use ($entry, $shift): RosterEntry {
+        return $this->edit($entry->version, $entry->employee_id, $reason, 'roster.edit_shift', function () use ($entry, $shift, $reason): RosterEntry {
+            $wasLeave = $entry->status === RosterEntry::STATUS_LEAVE;
+
             $this->applyShift($entry, $shift);
+
+            if ($wasLeave) {
+                $this->cancelApprovedLeave($entry, $reason);
+            }
 
             return $entry;
         });
@@ -39,12 +46,22 @@ class RosterEditor
             throw ValidationException::withMessages(['swap' => 'لا يمكن تبديل نوبات من جدولين مختلفين.']);
         }
 
-        $this->edit($first->version, [$first->employee_id, $second->employee_id], $reason, 'roster.swap', function () use ($first, $second): void {
+        $this->edit($first->version, [$first->employee_id, $second->employee_id], $reason, 'roster.swap', function () use ($first, $second, $reason): void {
             $firstShift = $first->shiftType;
             $secondShift = $second->shiftType;
+            $firstWasLeave = $first->status === RosterEntry::STATUS_LEAVE;
+            $secondWasLeave = $second->status === RosterEntry::STATUS_LEAVE;
 
             $this->applyShift($first, $secondShift);
             $this->applyShift($second, $firstShift);
+
+            if ($firstWasLeave) {
+                $this->cancelApprovedLeave($first, $reason);
+            }
+
+            if ($secondWasLeave) {
+                $this->cancelApprovedLeave($second, $reason);
+            }
         });
     }
 
@@ -122,6 +139,36 @@ class RosterEditor
 
             return $result;
         });
+    }
+
+    /**
+     * A leave day that is given a shift, or cleared, is no longer leave: the approved leave that covers it is cancelled,
+     * which gives its balance back and releases the other days of that leave in the roster.
+     */
+    private function cancelApprovedLeave(RosterEntry $entry, ?string $reason): void
+    {
+        $request = LeaveRequest::query()
+            ->where('employee_id', $entry->employee_id)
+            ->where('status', LeaveRequest::STATUS_APPROVED)
+            ->whereDate('starts_on', '<=', $entry->work_date->toDateString())
+            ->whereDate('ends_on', '>=', $entry->work_date->toDateString())
+            ->first();
+
+        if ($request === null) {
+            return;
+        }
+
+        $by = auth()->user();
+
+        if ($by === null) {
+            throw ValidationException::withMessages(['leave' => 'لا يمكن إلغاء الإجازة بدون مستخدم.']);
+        }
+
+        app(LeaveRequests::class)->cancel(
+            $request,
+            $by,
+            'أُلغيت لتعيين صاحبها على نوبة في الجدول'.(filled($reason) ? ': '.$reason : ''),
+        );
     }
 
     private function applyShift(RosterEntry $entry, ?ShiftType $shift): void

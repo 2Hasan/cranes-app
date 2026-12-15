@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\CoverAssignment;
 use App\Models\LeaveRequest;
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
@@ -11,18 +10,15 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
 /**
- * The day's sheet for sharing: the three shifts with names, call signs and groups, then leave and cover.
+ * The day's sheet for sharing: the three shifts with names, call signs and groups, then the leave under the first shift.
  */
 class DailySheet
 {
-    public function __construct(private WorkforceSettings $settings) {}
-
     /**
      * @return array{
-     *     date: string, weekday: string, supervisor_label: string,
+     *     date: string, weekday: string,
      *     shifts: list<array{name: string, group: string, people: list<array{name: string, call_sign: string, group: string, cover: bool}>}>,
      *     leaves: list<array{name: string, group: string, type: string}>,
-     *     covers: list<array{name: string, group: string, shift: string}>,
      *     grid: list<list<array{name: string, code: string, cover: bool, leave: bool}|null>>
      * }
      */
@@ -75,26 +71,11 @@ class DailySheet
             ->values()
             ->all();
 
-        $covers = CoverAssignment::query()
-            ->approved()
-            ->whereDate('work_date', $date)
-            ->with(['employee', 'group', 'shiftType'])
-            ->get()
-            ->map(fn (CoverAssignment $cover): array => [
-                'name' => $cover->employee->full_name,
-                'group' => $cover->group->name,
-                'shift' => $cover->shiftType->name,
-            ])
-            ->values()
-            ->all();
-
         return [
             'date' => $date,
             'weekday' => $day->locale('ar')->translatedFormat('l'),
-            'supervisor_label' => (string) $this->settings->get('share_sheet_supervisor_label'),
             'shifts' => $shifts,
             'leaves' => $leaves,
-            'covers' => $covers,
             'grid' => $this->grid($shifts, $leaves),
         ];
     }

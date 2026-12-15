@@ -78,10 +78,6 @@ class WorkforceSettingsPage extends Page
                 ->minValue(1)
                 ->maxValue(100)
                 ->required(),
-            TextInput::make('share_sheet_supervisor_label')
-                ->label('تسمية مشرف النوبة في جدول المشاركة')
-                ->maxLength(60)
-                ->required(),
             Select::make('call_sign_mode')
                 ->label('طريقة تدوير النداءات')
                 ->options([

@@ -10,10 +10,5 @@
     .sheet-table button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
     .sheet-table button.code { color: #e00000; font-weight: bold; }
     .sheet-table .selected { outline: 3px solid #f59e0b; outline-offset: -3px; }
-    .sheet-supervisor { margin-top: 8px; color: #000; }
-    .sheet-covers { margin-top: 10px; border: 1px solid #000; padding: 6px 8px; color: #000; }
-    .sheet-covers-title { font-weight: bold; margin-bottom: 4px; }
-    .sheet-cover-row { padding: 3px 0; border-bottom: 1px dotted #999; }
-    .sheet-meta { color: #555; font-size: 12px; }
     .sheet-muted { color: #555; margin-top: 6px; }
 </style>
