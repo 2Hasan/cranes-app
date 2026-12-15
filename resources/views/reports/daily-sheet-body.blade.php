@@ -1,46 +1,26 @@
 <div class="sheet">
-    <div class="top">
-        <span>اليوم: <b>{{ $sheet['weekday'] }}</b></span>
-        <span>التاريخ: <b dir="ltr">{{ $sheet['date'] }}</b></span>
-        <span>{{ $sheet['supervisor_label'] }}: ____________</span>
-    </div>
+    @include('reports.sheet-table', [
+        'weekday' => $sheet['weekday'],
+        'dateLabel' => \Carbon\CarbonImmutable::parse($sheet['date'])->format('j/n/Y'),
+        'headers' => $sheet['shifts'],
+        'lines' => $sheet['grid'],
+        'interactive' => false,
+    ])
 
-    <table class="grid">
-        <thead>
-            <tr>
-                @foreach ($sheet['shifts'] as $shift)
-                    <th class="shift-name">{{ $shift['name'] }}</th>
-                    <th class="code">{{ str_replace('المجموعة ', '', $shift['group']) }}</th>
-                @endforeach
-            </tr>
-        </thead>
-        <tbody>
-            @forelse ($sheet['grid'] as $line)
-                <tr>
-                    @foreach ($line as $cell)
-                        @if ($cell === null)
-                            <td></td>
-                            <td></td>
-                        @else
-                            <td class="name{{ $cell['leave'] ? ' leave' : '' }}">{{ $cell['name'] }}@if ($cell['cover'])<span class="tag">تغطية</span>@endif</td>
-                            <td class="code{{ $cell['leave'] ? ' leave' : '' }}">{{ $cell['code'] }}</td>
-                        @endif
-                    @endforeach
-                </tr>
-            @empty
-                <tr>
-                    <td class="muted" colspan="{{ count($sheet['shifts']) * 2 }}">لا يوجد أحد على الجدول.</td>
-                </tr>
-            @endforelse
-        </tbody>
-    </table>
+    @if (collect($sheet['grid'])->flatten(1)->filter()->isEmpty())
+        <p class="sheet-muted">لا يوجد أحد على الجدول.</p>
+    @endif
 
-    <div class="covers">
-        <div class="covers-title">التغطيات ({{ count($sheet['covers']) }})</div>
+    @if ($sheet['supervisor_label'] !== '')
+        <div class="sheet-supervisor">{{ $sheet['supervisor_label'] }}: ____________</div>
+    @endif
+
+    <div class="sheet-covers">
+        <div class="sheet-covers-title">التغطيات ({{ count($sheet['covers']) }})</div>
         @forelse ($sheet['covers'] as $cover)
-            <div class="cover-row"><span class="name">{{ $cover['name'] }}</span> <span class="meta">{{ $cover['shift'] }} — {{ $cover['group'] }}</span></div>
+            <div class="sheet-cover-row"><span>{{ $cover['name'] }}</span> <span class="sheet-meta">{{ $cover['shift'] }} — {{ $cover['group'] }}</span></div>
         @empty
-            <div class="muted">لا توجد تغطيات.</div>
+            <div class="sheet-muted">لا توجد تغطيات.</div>
         @endforelse
     </div>
 </div>

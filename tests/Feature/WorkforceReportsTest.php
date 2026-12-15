@@ -5,8 +5,10 @@ namespace Tests\Feature;
 use App\Enums\EmployeeStatus;
 use App\Exports\EmployeeReportExport;
 use App\Exports\HrReportExport;
+use App\Models\CallSign;
 use App\Models\Employee;
 use App\Models\LeaveType;
+use App\Models\RosterEntry;
 use App\Models\RosterVersion;
 use App\Models\ShiftType;
 use App\Models\User;
@@ -20,6 +22,7 @@ use App\Services\LeaveRequests;
 use App\Services\PatternAssignments;
 use App\Services\RosterApprover;
 use App\Services\RosterGenerator;
+use App\Services\SheetLayout;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -51,7 +54,9 @@ class WorkforceReportsTest extends TestCase
 
         app(RosterGenerator::class)->generate($group, CarbonImmutable::parse(self::START), CarbonImmutable::parse(self::START), $user);
 
-        $this->assertSame([], app(DailySheet::class)->build(CarbonImmutable::parse(self::START))['grid']);
+        $empty = app(DailySheet::class)->build(CarbonImmutable::parse(self::START));
+        $this->assertCount(SheetLayout::MIN_LINES, $empty['grid']);
+        $this->assertNull($empty['grid'][0][0]);
 
         app(RosterApprover::class)->approve(RosterVersion::query()->firstOrFail(), $user);
 
@@ -64,9 +69,9 @@ class WorkforceReportsTest extends TestCase
         $this->assertSame(self::START, $sheet['date']);
 
         $html = view('reports.daily-sheet-body', ['sheet' => $sheet])->render();
-        $this->assertCount(1, $sheet['grid']);
+        $this->assertCount(SheetLayout::MIN_LINES, $sheet['grid']);
         $this->assertSame('سعد النهاري', $sheet['grid'][0][0]['name']);
-        $this->assertStringContainsString('<th class="code">أ</th>', $html);
+        $this->assertStringContainsString('<th class="group">أ</th>', $html);
         $this->assertStringContainsString('سعد النهاري', $html);
     }
 
@@ -83,7 +88,56 @@ class WorkforceReportsTest extends TestCase
 
         $this->assertSame('فهد القحطاني', $sheet['grid'][0][0]['name']);
         $this->assertTrue($sheet['grid'][0][0]['leave']);
-        $this->assertSame($annual->name, $sheet['grid'][0][0]['code']);
+        $this->assertSame('إجازة', $sheet['grid'][0][0]['code']);
+    }
+
+    public function test_an_archived_employee_still_shows_on_an_approved_day_sheet(): void
+    {
+        $employee = $this->approveOneDayRoster('ناصر المتقاعد');
+
+        $employee->delete();
+
+        $sheet = app(DailySheet::class)->build(CarbonImmutable::parse(self::START));
+
+        $this->assertSame('ناصر المتقاعد', collect($sheet['shifts'])->firstWhere('name', 'نهار')['people'][0]['name']);
+    }
+
+    public function test_a_call_sign_prints_with_a_space_between_its_letter_and_number(): void
+    {
+        $this->approveOneDayRoster('سعد النهاري');
+
+        $sign = CallSign::query()->create(['code' => 'ش7', 'sort_order' => 90, 'is_active' => true]);
+        RosterEntry::query()->firstOrFail()->update(['call_sign_id' => $sign->getKey()]);
+
+        $sheet = app(DailySheet::class)->build(CarbonImmutable::parse(self::START));
+
+        $this->assertSame('ش 7', collect($sheet['shifts'])->firstWhere('name', 'نهار')['people'][0]['call_sign']);
+    }
+
+    /** One employee on the day shift for the start day, in an approved roster. */
+    private function approveOneDayRoster(string $name): Employee
+    {
+        $user = User::factory()->create(['is_active' => true]);
+        $group = WorkGroup::factory()->create(['name' => 'المجموعة أ']);
+        $day = ShiftType::query()->where('code', 'day')->firstOrFail();
+
+        $pattern = app(PatternAssignments::class)->savePattern(null, 'يومي', [
+            ['shift_type_id' => $day->getKey(), 'off_label' => null],
+        ]);
+        app(PatternAssignments::class)->assignGroup(
+            $group,
+            $pattern->versions()->firstOrFail(),
+            CarbonImmutable::parse(self::START),
+            CarbonImmutable::parse(self::START),
+        );
+
+        $employee = Employee::factory()->create(['full_name' => $name, 'status' => EmployeeStatus::Active]);
+        app(GroupMembership::class)->assign($employee, $group, CarbonImmutable::parse(self::START));
+
+        app(RosterGenerator::class)->generate($group, CarbonImmutable::parse(self::START), CarbonImmutable::parse(self::START), $user);
+        app(RosterApprover::class)->approve(RosterVersion::query()->firstOrFail(), $user);
+
+        return $employee;
     }
 
     public function test_the_daily_sheet_pdf_is_produced_and_the_page_opens(): void

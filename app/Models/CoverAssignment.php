@@ -38,10 +38,10 @@ class CoverAssignment extends Model
         ];
     }
 
-    /** @return BelongsTo<Employee, $this> */
+    /** An archived employee keeps their past covers in the reports. @return BelongsTo<Employee, $this> */
     public function employee(): BelongsTo
     {
-        return $this->belongsTo(Employee::class);
+        return $this->belongsTo(Employee::class)->withTrashed();
     }
 
     /** @return BelongsTo<WorkGroup, $this> */

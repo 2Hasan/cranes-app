@@ -49,10 +49,10 @@ class LeaveRequest extends Model
         ];
     }
 
-    /** @return BelongsTo<Employee, $this> */
+    /** An archived employee keeps their past leave in the reports and the calendar. @return BelongsTo<Employee, $this> */
     public function employee(): BelongsTo
     {
-        return $this->belongsTo(Employee::class);
+        return $this->belongsTo(Employee::class)->withTrashed();
     }
 
     /** @return BelongsTo<LeaveType, $this> */

@@ -139,15 +139,7 @@ class RosterGrid
             ->values()
             ->all();
 
-        $columns = $columns === [] ? [[]] : $columns;
-        $columns[0] = [...$columns[0], ...$leaves];
-
-        $lineCount = max(array_map('count', $columns));
-        $lines = [];
-
-        for ($line = 0; $line < $lineCount; $line++) {
-            $lines[] = array_map(fn (array $column): ?array => $column[$line] ?? null, $columns);
-        }
+        $lines = SheetLayout::lines($columns, $leaves);
 
         return [
             'date' => $date->toDateString(),
@@ -167,7 +159,7 @@ class RosterGrid
             'code' => match ($entry->status) {
                 RosterEntry::STATUS_LEAVE => 'إجازة',
                 RosterEntry::STATUS_ABSENT => 'غياب',
-                default => $entry->callSign?->code ?? '—',
+                default => SheetLayout::callSignLabel($entry->callSign?->code),
             },
             'status' => $entry->status,
             'cover' => $entry->status === RosterEntry::STATUS_COVER,

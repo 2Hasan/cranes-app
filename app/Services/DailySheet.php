@@ -47,7 +47,7 @@ class DailySheet
                     ->where('shift_type_id', $shift->getKey())
                     ->map(fn (RosterEntry $entry): array => [
                         'name' => $entry->employee->full_name,
-                        'call_sign' => $entry->callSign?->code ?? '—',
+                        'call_sign' => SheetLayout::callSignLabel($entry->callSign?->code),
                         'group' => $entry->version->roster->group->name,
                         'cover' => $entry->status === RosterEntry::STATUS_COVER,
                     ])
@@ -136,20 +136,13 @@ class DailySheet
             $shift['people'],
         ), $shifts);
 
-        if ($columns !== []) {
-            foreach ($leaves as $leave) {
-                $columns[0][] = ['name' => $leave['name'], 'code' => $leave['type'], 'cover' => false, 'leave' => true];
-            }
-        }
+        $leaveCells = array_map(fn (array $leave): array => [
+            'name' => $leave['name'],
+            'code' => 'إجازة',
+            'cover' => false,
+            'leave' => true,
+        ], $leaves);
 
-        $lineCount = max([0, ...array_map('count', $columns)]);
-
-        $lines = [];
-
-        for ($line = 0; $line < $lineCount; $line++) {
-            $lines[] = array_map(fn (array $column): ?array => $column[$line] ?? null, $columns);
-        }
-
-        return $lines;
+        return SheetLayout::lines($columns, $leaveCells);
     }
 }
