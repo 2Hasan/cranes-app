@@ -6,6 +6,8 @@ use App\Enums\EmployeeStatus;
 use App\Exports\EmployeeReportExport;
 use App\Exports\HrReportExport;
 use App\Models\Employee;
+use App\Models\LeaveType;
+use App\Models\RosterVersion;
 use App\Models\ShiftType;
 use App\Models\User;
 use App\Models\WorkGroup;
@@ -14,7 +16,9 @@ use App\Services\DailySheetPdf;
 use App\Services\EmployeeReport;
 use App\Services\GroupMembership;
 use App\Services\HrReportPdf;
+use App\Services\LeaveRequests;
 use App\Services\PatternAssignments;
+use App\Services\RosterApprover;
 use App\Services\RosterGenerator;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -47,6 +51,10 @@ class WorkforceReportsTest extends TestCase
 
         app(RosterGenerator::class)->generate($group, CarbonImmutable::parse(self::START), CarbonImmutable::parse(self::START), $user);
 
+        $this->assertSame([], app(DailySheet::class)->build(CarbonImmutable::parse(self::START))['grid']);
+
+        app(RosterApprover::class)->approve(RosterVersion::query()->firstOrFail(), $user);
+
         $sheet = app(DailySheet::class)->build(CarbonImmutable::parse(self::START));
 
         $dayShift = collect($sheet['shifts'])->firstWhere('name', 'نهار');
@@ -56,7 +64,26 @@ class WorkforceReportsTest extends TestCase
         $this->assertSame(self::START, $sheet['date']);
 
         $html = view('reports.daily-sheet-body', ['sheet' => $sheet])->render();
-        $this->assertLessThan(strpos($html, 'نهار ('), strpos($html, 'المجموعة أ'));
+        $this->assertCount(1, $sheet['grid']);
+        $this->assertSame('سعد النهاري', $sheet['grid'][0][0]['name']);
+        $this->assertStringContainsString('<th class="code">أ</th>', $html);
+        $this->assertStringContainsString('سعد النهاري', $html);
+    }
+
+    public function test_an_approved_leave_is_listed_at_the_bottom_of_the_first_shift(): void
+    {
+        $user = User::factory()->create(['is_active' => true]);
+        $employee = Employee::factory()->create(['full_name' => 'فهد القحطاني', 'status' => EmployeeStatus::Active]);
+        $annual = LeaveType::query()->where('code', 'annual')->firstOrFail();
+
+        $leave = app(LeaveRequests::class)->submit($employee, $annual, CarbonImmutable::parse(self::START), CarbonImmutable::parse(self::START), null, $user, []);
+        app(LeaveRequests::class)->approve($leave, $user);
+
+        $sheet = app(DailySheet::class)->build(CarbonImmutable::parse(self::START));
+
+        $this->assertSame('فهد القحطاني', $sheet['grid'][0][0]['name']);
+        $this->assertTrue($sheet['grid'][0][0]['leave']);
+        $this->assertSame($annual->name, $sheet['grid'][0][0]['code']);
     }
 
     public function test_the_daily_sheet_pdf_is_produced_and_the_page_opens(): void

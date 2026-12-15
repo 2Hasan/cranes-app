@@ -23,6 +23,7 @@ use App\Services\PatternAssignments;
 use App\Services\PointsService;
 use App\Services\RosterApprover;
 use App\Services\RosterGenerator;
+use App\Services\RosterGrid;
 use App\Services\RosterSuggester;
 use App\Services\RosterVersioner;
 use App\Services\TabularReportPdf;
@@ -243,5 +244,38 @@ class RosterAndLeaveWorkflowTest extends TestCase
         $this->assertSame(PointsLedgerEntry::STATUS_REJECTED, $old->fresh()->status);
         $this->assertSame(PointsLedgerEntry::STATUS_PENDING, $new->status);
         $this->assertSame('مصححة', $new->note);
+    }
+
+    public function test_the_day_view_lays_a_day_out_by_shift_with_the_leave_under_the_first(): void
+    {
+        [$roster, $employees] = $this->rosterFor([['shift_type_id' => $this->day->getKey(), 'off_label' => null]], 2);
+
+        $this->entryOf($roster, $employees[1], self::START)->update(['status' => RosterEntry::STATUS_LEAVE]);
+
+        $day = app(RosterGrid::class)->day($roster->latestVersion(), CarbonImmutable::parse(self::START));
+
+        $cells = collect($day['lines'])->flatten(1)->filter()->values();
+        $leave = $cells->firstWhere('status', RosterEntry::STATUS_LEAVE);
+
+        $this->assertContains($this->day->name, $day['shifts']);
+        $this->assertEqualsCanonicalizing(
+            [$employees[0]->getKey(), $employees[1]->getKey()],
+            $cells->pluck('employee_id')->all(),
+        );
+        $this->assertSame('إجازة', $leave['code']);
+        $this->assertSame($leave['entry_id'], collect($day['lines'])->pluck(0)->filter()->last()['entry_id']);
+    }
+
+    public function test_the_roster_page_opens_the_day_view_and_can_show_the_whole_grid(): void
+    {
+        [$roster, $employees] = $this->rosterFor([['shift_type_id' => $this->day->getKey(), 'off_label' => null]], 2);
+
+        Livewire::actingAs($this->admin)
+            ->test(ViewRoster::class, ['record' => $roster->getKey()])
+            ->assertSet('gridMode', 'day')
+            ->assertSee($employees[0]->full_name)
+            ->set('gridMode', 'matrix')
+            ->assertSet('gridMode', 'matrix')
+            ->assertSee($employees[0]->full_name);
     }
 }

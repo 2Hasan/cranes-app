@@ -45,7 +45,7 @@ class PointsTaskResource extends Resource
                 ->numeric()
                 ->minValue(0)
                 ->required()
-                ->helperText('التغيير يسري على العمليات المستقبلية فقط. القيود السابقة تحفظ قيمتها الأصلية.'),
+                ->helperText('التغيير يسري على العمليات المستقبلية فقط. الإضافات السابقة تحفظ قيمتها الأصلية.'),
             Select::make('source')
                 ->label('المصدر')
                 ->options(['manual' => 'يدوي (يسجله المشرف)', 'tire_return' => 'استرجاع مطاط (تلقائي)'])

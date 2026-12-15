@@ -47,6 +47,12 @@ class ViewRoster extends ViewRecord
     /** The first cell picked in swap mode, waiting for the second. */
     public ?int $swapFirst = null;
 
+    /** 'day' lays one day out as the daily sheet does; 'matrix' shows every employee across the period. */
+    public string $gridMode = 'day';
+
+    /** The day the day view shows, as Y-m-d; empty means the first day of the period. */
+    public string $dayDate = '';
+
     public function toggleSwapMode(): void
     {
         $this->swapMode = ! $this->swapMode;
@@ -103,6 +109,23 @@ class ViewRoster extends ViewRecord
         return $version === null
             ? ['dates' => [], 'rows' => []]
             : app(RosterGrid::class)->interactive($version);
+    }
+
+    /** @return array<string, string> */
+    public function days(): array
+    {
+        return $this->dateOptions();
+    }
+
+    /** @return array{date: string, group: string, shifts: list<string>, lines: list<list<array<string, mixed>|null>>} */
+    public function dayGrid(): array
+    {
+        $version = $this->getRecord()->latestVersion();
+        $day = $this->selectedDay();
+
+        return $version === null
+            ? ['date' => $day->toDateString(), 'group' => '', 'shifts' => [], 'lines' => []]
+            : app(RosterGrid::class)->day($version, $day);
     }
 
     protected function getHeaderActions(): array
@@ -416,6 +439,16 @@ class ViewRoster extends ViewRecord
                     Notification::make()->title('تم تعيين البديل')->success()->send();
                 }),
         ];
+    }
+
+    /** The day the day view shows: the picked day when it is in the period, otherwise the first day. */
+    private function selectedDay(): CarbonImmutable
+    {
+        $days = array_keys($this->dateOptions());
+
+        return CarbonImmutable::parse(
+            in_array($this->dayDate, $days, true) ? $this->dayDate : $days[0],
+        );
     }
 
     /** @return array<string, string> */

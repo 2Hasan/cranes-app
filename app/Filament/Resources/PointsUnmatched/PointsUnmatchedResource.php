@@ -107,7 +107,7 @@ class PointsUnmatchedResource extends Resource
                             return;
                         }
 
-                        Notification::make()->title('تم ربط العملية بالموظف')->body('القيد بانتظار الاعتماد في إضافة النقاط.')->success()->send();
+                        Notification::make()->title('تم ربط العملية بالموظف')->body('الإضافة بانتظار الاعتماد في إضافة النقاط.')->success()->send();
                     }),
                 Action::make('reject')
                     ->label('رفض')

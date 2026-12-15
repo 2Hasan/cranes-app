@@ -96,7 +96,7 @@ class RewardService
                 'status' => PointClaim::STATUS_REJECTED,
                 'decided_by' => $by->getKey(),
                 'decided_at' => now(),
-                'decision_note' => 'أُلغي الاستحقاق لأن النقاط لم تعد تكفيه بعد عكس قيد.',
+                'decision_note' => 'أُلغي الاستحقاق لأن النقاط لم تعد تكفيه بعد عكس إضافة.',
             ]);
 
             $this->audit->record(action: 'reward.withdraw', subject: $claim);

@@ -101,7 +101,7 @@ class PointsService
     public function approve(PointsLedgerEntry $entry, User $by): PointsLedgerEntry
     {
         if ($entry->status !== PointsLedgerEntry::STATUS_PENDING || $entry->kind !== PointsLedgerEntry::KIND_EARN) {
-            throw ValidationException::withMessages(['status' => 'هذا القيد ليس بانتظار الاعتماد.']);
+            throw ValidationException::withMessages(['status' => 'هذه الإضافة ليست بانتظار الاعتماد.']);
         }
 
         $entry->update([
@@ -120,7 +120,7 @@ class PointsService
     public function reject(PointsLedgerEntry $entry, User $by, string $reason): PointsLedgerEntry
     {
         if ($entry->status !== PointsLedgerEntry::STATUS_PENDING || blank($reason)) {
-            throw ValidationException::withMessages(['status' => 'لا يمكن رفض هذا القيد بدون سبب، أو ليس بانتظار الاعتماد.']);
+            throw ValidationException::withMessages(['status' => 'لا يمكن رفض هذه الإضافة بدون سبب، أو ليست بانتظار الاعتماد.']);
         }
 
         $entry->update([
@@ -226,9 +226,9 @@ class PointsService
         }
 
         if ($entry->status === PointsLedgerEntry::STATUS_PENDING) {
-            $this->reject($entry, $by, 'استُبدل بتعديل على القيد');
+            $this->reject($entry, $by, 'استُبدلت بتعديل على الإضافة');
         } else {
-            $this->reverseEarn($entry->idempotency_key, $by, 'استُبدل بتعديل على القيد');
+            $this->reverseEarn($entry->idempotency_key, $by, 'استُبدلت بتعديل على الإضافة');
         }
 
         return $this->manual([$entry->employee], $task, $operationDate, $note, $by)->first();

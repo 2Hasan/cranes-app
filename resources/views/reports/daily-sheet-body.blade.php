@@ -1,42 +1,46 @@
 <div class="sheet">
-    <div class="head">
-        <div class="day">{{ $sheet['weekday'] }}</div>
-        <div class="date" dir="ltr">{{ $sheet['date'] }}</div>
-        <div class="sup">{{ $sheet['supervisor_label'] }}: ____________</div>
+    <div class="top">
+        <span>اليوم: <b>{{ $sheet['weekday'] }}</b></span>
+        <span>التاريخ: <b dir="ltr">{{ $sheet['date'] }}</b></span>
+        <span>{{ $sheet['supervisor_label'] }}: ____________</span>
     </div>
 
-    @foreach ($sheet['shifts'] as $shift)
-        <div class="shift">
-            @if ($shift['group'] !== '')
-                <div class="shift-group">{{ $shift['group'] }}</div>
-            @endif
-            <div class="shift-title">{{ $shift['name'] }} ({{ count($shift['people']) }})</div>
-            @forelse ($shift['people'] as $person)
-                <div class="row">
-                    <span class="name">{{ $person['name'] }}</span>
-                    <span class="meta">{{ $person['call_sign'] }} — {{ $person['group'] }}@if ($person['cover']) — <b>مكلّف بالتغطية</b>@endif</span>
-                </div>
+    <table class="grid">
+        <thead>
+            <tr>
+                @foreach ($sheet['shifts'] as $shift)
+                    <th class="shift-name">{{ $shift['name'] }}</th>
+                    <th class="code">{{ str_replace('المجموعة ', '', $shift['group']) }}</th>
+                @endforeach
+            </tr>
+        </thead>
+        <tbody>
+            @forelse ($sheet['grid'] as $line)
+                <tr>
+                    @foreach ($line as $cell)
+                        @if ($cell === null)
+                            <td></td>
+                            <td></td>
+                        @else
+                            <td class="name{{ $cell['leave'] ? ' leave' : '' }}">{{ $cell['name'] }}@if ($cell['cover'])<span class="tag">تغطية</span>@endif</td>
+                            <td class="code{{ $cell['leave'] ? ' leave' : '' }}">{{ $cell['code'] }}</td>
+                        @endif
+                    @endforeach
+                </tr>
             @empty
-                <div class="row muted">لا يوجد أحد على هذه النوبة.</div>
+                <tr>
+                    <td class="muted" colspan="{{ count($sheet['shifts']) * 2 }}">لا يوجد أحد على الجدول.</td>
+                </tr>
             @endforelse
-        </div>
-    @endforeach
+        </tbody>
+    </table>
 
-    <div class="shift">
-        <div class="shift-title">في إجازة ({{ count($sheet['leaves']) }})</div>
-        @forelse ($sheet['leaves'] as $leave)
-            <div class="row"><span class="name">{{ $leave['name'] }}</span><span class="meta">{{ $leave['type'] }}</span></div>
-        @empty
-            <div class="row muted">لا أحد في إجازة.</div>
-        @endforelse
-    </div>
-
-    <div class="shift">
-        <div class="shift-title">التغطيات ({{ count($sheet['covers']) }})</div>
+    <div class="covers">
+        <div class="covers-title">التغطيات ({{ count($sheet['covers']) }})</div>
         @forelse ($sheet['covers'] as $cover)
-            <div class="row"><span class="name">{{ $cover['name'] }}</span><span class="meta">{{ $cover['shift'] }} — {{ $cover['group'] }}</span></div>
+            <div class="cover-row"><span class="name">{{ $cover['name'] }}</span> <span class="meta">{{ $cover['shift'] }} — {{ $cover['group'] }}</span></div>
         @empty
-            <div class="row muted">لا توجد تغطيات.</div>
+            <div class="muted">لا توجد تغطيات.</div>
         @endforelse
     </div>
 </div>

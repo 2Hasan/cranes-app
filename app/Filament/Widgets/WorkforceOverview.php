@@ -83,7 +83,7 @@ class WorkforceOverview extends StatsOverviewWidget
                 ->icon('heroicon-o-inbox-arrow-down')
                 ->color($pendingLeaves > 0 ? 'warning' : 'gray')
                 ->url(LeaveRequestResource::canViewAny() ? LeaveRequestResource::getUrl() : null),
-            Stat::make('قيود نقاط بانتظار الاعتماد', $pendingPoints)
+            Stat::make('إضافات النقاط بانتظار الاعتماد', $pendingPoints)
                 ->icon('heroicon-o-star')
                 ->color($pendingPoints > 0 ? 'warning' : 'gray')
                 ->url(PointsEntryResource::canViewAny() ? PointsEntryResource::getUrl() : null),

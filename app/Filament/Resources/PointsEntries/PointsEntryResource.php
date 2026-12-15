@@ -108,7 +108,7 @@ class PointsEntryResource extends Resource
                             auth()->user(),
                         );
 
-                        Notification::make()->title('أُضيفت القيود وهي بانتظار الاعتماد')->success()->send();
+                        Notification::make()->title('أُضيفت النقاط وهي بانتظار الاعتماد')->success()->send();
                     }),
             ])
             ->recordActions([
@@ -134,7 +134,7 @@ class PointsEntryResource extends Resource
                         Textarea::make('note')->label('ملاحظة')->maxLength(500),
                     ])
                     ->requiresConfirmation()
-                    ->modalDescription('يُلغى القيد السابق بقيد عكسي (أو يُرفض إن كان معلقاً)، ويُنشأ قيد جديد بانتظار الاعتماد.')
+                    ->modalDescription('تُلغى الإضافة السابقة بإضافة عكسية (أو تُرفض إن كانت معلقة)، وتُنشأ إضافة جديدة بانتظار الاعتماد.')
                     ->action(function (PointsLedgerEntry $record, array $data): void {
                         try {
                             app(PointsService::class)->correctManual(
@@ -145,12 +145,12 @@ class PointsEntryResource extends Resource
                                 auth()->user(),
                             );
                         } catch (ValidationException $exception) {
-                            Notification::make()->title('لم يُعدَّل القيد')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
+                            Notification::make()->title('لم تُعدَّل الإضافة')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
 
                             return;
                         }
 
-                        Notification::make()->title('تم تعديل القيد، والجديد بانتظار الاعتماد')->success()->send();
+                        Notification::make()->title('تم تعديل الإضافة، والجديدة بانتظار الاعتماد')->success()->send();
                     }),
                 Action::make('deleteEntry')
                     ->label('حذف')
@@ -160,7 +160,7 @@ class PointsEntryResource extends Resource
                         && ! PointsLedgerEntry::query()->where('idempotency_key', 'reverse:'.$record->idempotency_key)->exists()
                         && (auth()->user()?->can('points.approve') ?? false))
                     ->requiresConfirmation()
-                    ->modalDescription('القيد يبقى في السجل ويُلغى أثره بقيد عكسي. القيد المعلّق يُرفض مباشرة.')
+                    ->modalDescription('الإضافة تبقى في السجل ويُلغى أثرها بإضافة عكسية. الإضافة المعلّقة تُرفض مباشرة.')
                     ->schema([
                         Textarea::make('reason')->label('سبب الحذف')->required()->maxLength(500),
                     ])
@@ -170,12 +170,12 @@ class PointsEntryResource extends Resource
                         $reversal = app(PointsService::class)->reverseEarn($record->idempotency_key, auth()->user(), $data['reason']);
 
                         if (! $wasPending && $reversal === null) {
-                            Notification::make()->title('هذا القيد عُكس من قبل')->warning()->send();
+                            Notification::make()->title('هذه الإضافة عُكست من قبل')->warning()->send();
 
                             return;
                         }
 
-                        Notification::make()->title($wasPending ? 'تم رفض القيد المعلّق' : 'تم حذف القيد بقيد عكسي')->success()->send();
+                        Notification::make()->title($wasPending ? 'تم رفض الإضافة المعلّقة' : 'تم حذف الإضافة بإضافة عكسية')->success()->send();
                     }),
                 Action::make('approve')
                     ->label('اعتماد')
@@ -199,12 +199,12 @@ class PointsEntryResource extends Resource
                         try {
                             app(PointsService::class)->reject($record, auth()->user(), $data['reason']);
                         } catch (ValidationException $exception) {
-                            Notification::make()->title('لم يُرفض القيد')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
+                            Notification::make()->title('لم تُرفض الإضافة')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
 
                             return;
                         }
 
-                        Notification::make()->title('تم رفض القيد')->success()->send();
+                        Notification::make()->title('تم رفض الإضافة')->success()->send();
                     }),
             ]);
     }

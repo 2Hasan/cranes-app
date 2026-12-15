@@ -27,6 +27,31 @@
             </div>
         @endif
 
-        @include('filament.rosters.interactive', ['grid' => $this->grid()])
+        <div class="flex flex-wrap items-center gap-3">
+            <div class="inline-flex rounded-lg bg-gray-100 p-1 text-sm dark:bg-gray-800">
+                <button type="button" wire:click="$set('gridMode', 'day')"
+                    class="rounded-md px-3 py-1.5 font-semibold {{ $gridMode === 'day' ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-900 dark:text-white' : 'text-gray-500' }}">
+                    عرض اليوم
+                </button>
+                <button type="button" wire:click="$set('gridMode', 'matrix')"
+                    class="rounded-md px-3 py-1.5 font-semibold {{ $gridMode === 'matrix' ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-900 dark:text-white' : 'text-gray-500' }}">
+                    كل الجدول
+                </button>
+            </div>
+
+            @if ($gridMode === 'day')
+                <select wire:model.live="dayDate" class="rounded-lg border-gray-300 text-sm dark:border-white/10 dark:bg-gray-900">
+                    @foreach ($this->days() as $value => $label)
+                        <option value="{{ $value }}" @selected($value === $dayDate)>{{ $label }}</option>
+                    @endforeach
+                </select>
+            @endif
+        </div>
+
+        @if ($gridMode === 'day')
+            @include('filament.rosters.day', ['day' => $this->dayGrid()])
+        @else
+            @include('filament.rosters.interactive', ['grid' => $this->grid()])
+        @endif
     </div>
 </x-filament-panels::page>

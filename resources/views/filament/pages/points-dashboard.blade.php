@@ -6,7 +6,7 @@
             'الرصيد الحالي' => $data['summary']['balance'],
             'المكتسبة هذا الشهر' => $data['summary']['earnedThisMonth'],
             'المستبدلة' => $data['summary']['usedTotal'],
-            'قيود بانتظار الاعتماد' => $data['summary']['earningsWaiting'],
+            'إضافات بانتظار الاعتماد' => $data['summary']['earningsWaiting'],
             'مكافآت بانتظار الاعتماد' => $data['summary']['rewardsWaiting'],
             'مكافآت معتمدة' => $data['summary']['rewardsApproved'],
         ] as $label => $value)

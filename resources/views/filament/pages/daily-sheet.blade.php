@@ -12,15 +12,20 @@
     </div>
 
     <style>
-        #daily-sheet-printable { background: #ffffff; color: #14202b; padding: 16px; max-width: 480px; font-size: 14px; }
-        #daily-sheet-printable .head { border-bottom: 3px solid #f2b705; padding-bottom: 6px; margin-bottom: 10px; }
-        #daily-sheet-printable .day { font-size: 20px; font-weight: bold; color: #16324a; }
-        #daily-sheet-printable .date, #daily-sheet-printable .sup { color: #566774; font-size: 12px; }
-        #daily-sheet-printable .shift { margin-bottom: 10px; border: 1px solid #cdd5db; padding: 6px 8px; }
-        #daily-sheet-printable .shift-title { font-weight: bold; font-size: 15px; margin-bottom: 4px; color: #16324a; }
-        #daily-sheet-printable .shift-group { font-weight: bold; font-size: 13px; margin-bottom: 2px; color: #b07d00; }
-        #daily-sheet-printable .row { padding: 3px 0; border-bottom: 1px dotted #cdd5db; }
-        #daily-sheet-printable .name { font-weight: bold; margin-left: 8px; }
+        #daily-sheet-printable { background: #ffffff; color: #14202b; padding: 16px; max-width: 640px; font-size: 14px; overflow-x: auto; }
+        #daily-sheet-printable .top { border: 1px solid #cdd5db; border-bottom: 3px solid #f2b705; padding: 6px 10px; margin-bottom: 8px; color: #16324a; font-size: 13px; }
+        #daily-sheet-printable .top span { margin-left: 14px; }
+        #daily-sheet-printable table.grid { width: 100%; border-collapse: collapse; min-width: 480px; }
+        #daily-sheet-printable table.grid th, #daily-sheet-printable table.grid td { border: 1px solid #cdd5db; padding: 5px 6px; text-align: right; }
+        #daily-sheet-printable table.grid th.shift-name { background: #f3f5f7; font-weight: bold; color: #16324a; }
+        #daily-sheet-printable table.grid th.code { background: #f3f5f7; font-weight: bold; color: #b07d00; text-align: center; width: 14%; }
+        #daily-sheet-printable table.grid td.name { font-weight: bold; }
+        #daily-sheet-printable table.grid td.code { color: #c62828; font-weight: bold; text-align: center; width: 14%; }
+        #daily-sheet-printable table.grid td.leave { background: #fff7e0; }
+        #daily-sheet-printable .tag { font-size: 11px; color: #ffffff; background: #16324a; padding: 0 4px; margin-right: 4px; border-radius: 4px; }
+        #daily-sheet-printable .covers { margin-top: 10px; border: 1px solid #cdd5db; padding: 6px 8px; }
+        #daily-sheet-printable .covers-title { font-weight: bold; color: #16324a; margin-bottom: 4px; }
+        #daily-sheet-printable .cover-row { padding: 3px 0; border-bottom: 1px dotted #cdd5db; }
         #daily-sheet-printable .meta { color: #566774; font-size: 12px; }
         #daily-sheet-printable .muted { color: #566774; }
     </style>

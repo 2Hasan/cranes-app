@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
+use App\Models\ShiftType;
 use Carbon\CarbonImmutable;
 
 /**
@@ -101,6 +102,76 @@ class RosterGrid
             ->all();
 
         return ['dates' => $dates, 'rows' => $rows];
+    }
+
+    /**
+     * One day of the roster laid out as the daily sheet does: a name and a call-sign column for each active shift,
+     * with the leaves and absences under the first shift. Each cell carries its entry id, so the page edits it by a click.
+     *
+     * @return array{date: string, group: string, shifts: list<string>, lines: list<list<array{entry_id: int, employee_id: int, name: string, code: string, status: string, cover: bool}|null>>}
+     */
+    public function day(RosterVersion $version, CarbonImmutable $date): array
+    {
+        $roster = $version->roster()->with('group')->firstOrFail();
+
+        $entries = RosterEntry::query()
+            ->where('roster_version_id', $version->getKey())
+            ->whereDate('work_date', $date->toDateString())
+            ->with(['employee', 'shiftType', 'callSign'])
+            ->get()
+            ->sortBy(fn (RosterEntry $entry): string => $entry->employee->full_name)
+            ->values();
+
+        $shifts = ShiftType::query()->where('is_active', true)->orderBy('starts_at')->get();
+
+        $columns = $shifts->map(fn (ShiftType $shift): array => $entries
+            ->filter(fn (RosterEntry $entry): bool => (int) $entry->shift_type_id === $shift->getKey()
+                && in_array($entry->status, [RosterEntry::STATUS_SCHEDULED, RosterEntry::STATUS_COVER], true))
+            ->map(fn (RosterEntry $entry): array => $this->dayCell($entry))
+            ->values()
+            ->all())
+            ->values()
+            ->all();
+
+        $leaves = $entries
+            ->filter(fn (RosterEntry $entry): bool => in_array($entry->status, [RosterEntry::STATUS_LEAVE, RosterEntry::STATUS_ABSENT], true))
+            ->map(fn (RosterEntry $entry): array => $this->dayCell($entry))
+            ->values()
+            ->all();
+
+        $columns = $columns === [] ? [[]] : $columns;
+        $columns[0] = [...$columns[0], ...$leaves];
+
+        $lineCount = max(array_map('count', $columns));
+        $lines = [];
+
+        for ($line = 0; $line < $lineCount; $line++) {
+            $lines[] = array_map(fn (array $column): ?array => $column[$line] ?? null, $columns);
+        }
+
+        return [
+            'date' => $date->toDateString(),
+            'group' => str_replace('المجموعة ', '', $roster->group->name),
+            'shifts' => $shifts->pluck('name')->values()->all(),
+            'lines' => $lines,
+        ];
+    }
+
+    /** @return array{entry_id: int, employee_id: int, name: string, code: string, status: string, cover: bool} */
+    private function dayCell(RosterEntry $entry): array
+    {
+        return [
+            'entry_id' => $entry->getKey(),
+            'employee_id' => $entry->employee_id,
+            'name' => $entry->employee->full_name,
+            'code' => match ($entry->status) {
+                RosterEntry::STATUS_LEAVE => 'إجازة',
+                RosterEntry::STATUS_ABSENT => 'غياب',
+                default => $entry->callSign?->code ?? '—',
+            },
+            'status' => $entry->status,
+            'cover' => $entry->status === RosterEntry::STATUS_COVER,
+        ];
     }
 
     private function label(?RosterEntry $entry): string
