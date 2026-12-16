@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Rosters\Pages;
 
 use App\Exports\RosterExport;
+use App\Filament\Concerns\SwapsRosterEntries;
 use App\Filament\Resources\Rosters\RosterResource;
 use App\Models\Employee;
 use App\Models\LeaveType;
@@ -32,68 +33,57 @@ use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Facades\Excel;
 
 /**
- * The roster page: the grid is shown here, and its cells are edited by a click. A click on a cell opens its menu;
- * the swap mode takes two clicks; a click on a name suggests people to cover that person's shortage.
+ * The roster page. A tap on a shift picks it: a second tap swaps the two, and the bar at the bottom edits the picked
+ * one or suggests a cover for it. In the full grid, a tap on a name suggests covers for that person.
  */
 class ViewRoster extends ViewRecord
 {
+    use SwapsRosterEntries;
+
     protected static string $resource = RosterResource::class;
 
     protected string $view = 'filament.rosters.view';
 
-    /** Whether the next two cell clicks swap two shifts. */
-    public bool $swapMode = false;
-
-    /** The first cell picked in swap mode, waiting for the second. */
-    public ?int $swapFirst = null;
-
-    /** 'day' lays one day out as the daily sheet does; 'matrix' shows every employee across the period. */
+    /** 'day' lays one day out as the daily sheet does; 'week' lays seven days out the same way, one under the other; 'matrix' shows every employee across the period. */
     public string $gridMode = 'day';
 
     /** The day the day view shows, as Y-m-d; empty means the first day of the period. */
     public string $dayDate = '';
 
-    public function toggleSwapMode(): void
+    protected function swapRefusal(): ?string
     {
-        $this->swapMode = ! $this->swapMode;
-        $this->swapFirst = null;
+        return $this->getRecord()->latestVersion()?->isApproved()
+            ? 'الجدول معتمد. أنشئ نسخة جديدة من زر «تعديل بنسخة جديدة» لتعديل النوبات.'
+            : null;
     }
 
-    public function clickCell(int $entryId): void
+    /** Opens the shift menu of the picked cell (a shift or a leave), and drops the pick. */
+    public function editSwapFirst(): void
     {
-        if ($this->getRecord()->latestVersion()?->isApproved()) {
-            Notification::make()
-                ->title('الجدول معتمد')
-                ->body('أنشئ نسخة جديدة من زر «تعديل بنسخة جديدة» لتعديل النوبات.')
-                ->warning()
-                ->send();
-
-            return;
-        }
-
-        if (! $this->swapMode) {
-            $this->mountAction('editCell', ['entry' => $entryId]);
-
-            return;
-        }
-
-        if ($this->swapFirst === null) {
-            $this->swapFirst = $entryId;
-
-            return;
-        }
-
-        if ($this->swapFirst === $entryId) {
-            $this->swapFirst = null;
-
-            return;
-        }
-
-        $first = $this->swapFirst;
+        $entryId = $this->swapFirst;
         $this->swapFirst = null;
-        $this->swapMode = false;
 
-        $this->mountAction('confirmSwap', ['first' => $first, 'second' => $entryId]);
+        if ($entryId !== null) {
+            $this->mountAction('editCell', ['entry' => $entryId]);
+        }
+    }
+
+    /** Opens the cover suggestions for the picked cell's person, and drops the pick. */
+    public function coverSwapFirst(): void
+    {
+        $employeeId = $this->swapFirst === null ? null : RosterEntry::query()->whereKey($this->swapFirst)->value('employee_id');
+        $this->swapFirst = null;
+
+        if ($employeeId !== null) {
+            $this->mountAction('suggestCover', ['employee' => $employeeId]);
+        }
+    }
+
+    /** Whether the picked cell is a leave or an absence, so it can be covered. */
+    public function swapFirstCanCover(): bool
+    {
+        return $this->swapFirst !== null
+            && RosterEntry::query()->whereKey($this->swapFirst)->whereIn('status', [RosterEntry::STATUS_LEAVE, RosterEntry::STATUS_ABSENT])->exists();
     }
 
     public function suggestFor(int $employeeId): void
@@ -126,6 +116,32 @@ class ViewRoster extends ViewRecord
         return $version === null
             ? ['date' => $day->toDateString(), 'group' => '', 'shifts' => [], 'lines' => []]
             : app(RosterGrid::class)->day($version, $day);
+    }
+
+    /**
+     * The seven days from the chosen day (or fewer, at the end of the period), each laid out as the day view lays one out.
+     *
+     * @return array{from: string, to: string, days: list<array<string, mixed>>}
+     */
+    public function weekGrid(): array
+    {
+        [$from, $to] = $this->weekRange();
+        $version = $this->getRecord()->latestVersion();
+
+        return [
+            'from' => $from->toDateString(),
+            'to' => $to->toDateString(),
+            'days' => $version === null ? [] : app(RosterGrid::class)->week($version, $from, $to),
+        ];
+    }
+
+    /** Moves the week by the given number of days (7 or -7), and keeps its start inside the period. */
+    public function moveWeek(int $days): void
+    {
+        $dates = array_keys($this->dateOptions());
+        $index = array_search($this->selectedDay()->toDateString(), $dates, true);
+
+        $this->dayDate = $dates[max(0, min(count($dates) - 1, $index + $days))];
     }
 
     protected function getHeaderActions(): array
@@ -349,34 +365,6 @@ class ViewRoster extends ViewRecord
 
                     Notification::make()->title('تم تحديث النوبة')->success()->send();
                 }),
-            Action::make('confirmSwap')
-                ->extraAttributes(['class' => 'hidden'])
-                ->modalHeading('تبديل النوبتين')
-                ->modalSubmitActionLabel('تبديل')
-                ->schema(fn (array $arguments): array => [
-                    Placeholder::make('pair')
-                        ->label('التبديل')
-                        ->content(fn (): string => $this->swapSummary($arguments)),
-                    Textarea::make('reason')
-                        ->label('سبب التبديل (يُطلب عند وجود تحذير)')
-                        ->maxLength(500),
-                ])
-                ->action(function (array $arguments, array $data, Action $action): void {
-                    $first = RosterEntry::query()->findOrFail($arguments['first']);
-                    $second = RosterEntry::query()->findOrFail($arguments['second']);
-
-                    try {
-                        app(RosterEditor::class)->swap($first, $second, $data['reason'] ?? null);
-                    } catch (ValidationException $exception) {
-                        Notification::make()->title('لم يتم التبديل')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
-
-                        $action->halt();
-
-                        return;
-                    }
-
-                    Notification::make()->title('تم تبديل النوبتين')->success()->send();
-                }),
             Action::make('suggestCover')
                 ->extraAttributes(['class' => 'hidden'])
                 ->modalHeading('اقتراح بديل للنوبة')
@@ -451,6 +439,20 @@ class ViewRoster extends ViewRecord
         );
     }
 
+    /**
+     * The first and last day of the week shown: seven days from the selected day, ending at the period's end.
+     *
+     * @return array{0: CarbonImmutable, 1: CarbonImmutable}
+     */
+    private function weekRange(): array
+    {
+        $from = $this->selectedDay();
+        $periodEnd = CarbonImmutable::instance($this->getRecord()->period_end);
+        $to = $from->addDays(6);
+
+        return [$from, $to->gt($periodEnd) ? $periodEnd : $to];
+    }
+
     /** @return array<string, string> */
     private function dateOptions(): array
     {
@@ -483,21 +485,5 @@ class ViewRoster extends ViewRecord
                 $entry->getKey() => $entry->employee->full_name.' — '.($entry->status === RosterEntry::STATUS_LEAVE ? 'إجازة' : $entry->shiftType->name),
             ])
             ->all();
-    }
-
-    /** @param  array<string, mixed>  $arguments */
-    private function swapSummary(array $arguments): string
-    {
-        $describe = function (int $entryId): string {
-            $entry = RosterEntry::query()->with(['employee', 'shiftType'])->findOrFail($entryId);
-
-            $state = $entry->status === RosterEntry::STATUS_LEAVE
-                ? 'إجازة'
-                : ($entry->shift_type_id !== null ? $entry->shiftType->name : 'راحة');
-
-            return $entry->employee->full_name.' ('.$state.' يوم '.$entry->work_date->format('Y-m-d').')';
-        };
-
-        return $describe((int) $arguments['first']).'  ↔  '.$describe((int) $arguments['second']);
     }
 }

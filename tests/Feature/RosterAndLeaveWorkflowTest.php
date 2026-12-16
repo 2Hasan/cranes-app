@@ -22,6 +22,7 @@ use App\Services\LeaveRequests;
 use App\Services\PatternAssignments;
 use App\Services\PointsService;
 use App\Services\RosterApprover;
+use App\Services\RosterEditor;
 use App\Services\RosterGenerator;
 use App\Services\RosterGrid;
 use App\Services\RosterSuggester;
@@ -150,19 +151,96 @@ class RosterAndLeaveWorkflowTest extends TestCase
         $this->assertSame(0, RosterEntry::query()->count());
     }
 
-    public function test_two_clicks_on_the_roster_page_ask_to_swap_two_shifts(): void
+    public function test_two_taps_on_the_roster_page_swap_two_shifts_at_once(): void
     {
-        [$roster, $employees] = $this->rosterFor([['shift_type_id' => $this->day->getKey(), 'off_label' => null]]);
+        [$roster, $employees] = $this->rosterFor([['shift_type_id' => $this->day->getKey(), 'off_label' => null]], 2, 1);
 
-        $first = $this->entryOf($roster, $employees[0], self::START)->getKey();
-        $second = $this->entryOf($roster, $employees[1], self::START)->getKey();
+        $first = $this->entryOf($roster, $employees[0], self::START);
+        $second = app(RosterEditor::class)->setShift($this->entryOf($roster, $employees[1], self::START), $this->lastNight);
 
         Livewire::actingAs($this->admin)
             ->test(ViewRoster::class, ['record' => $roster->getKey()])
-            ->call('toggleSwapMode')
-            ->call('clickCell', $first)
-            ->call('clickCell', $second)
+            ->call('clickCell', $first->getKey())
+            ->assertSet('swapFirst', $first->getKey())
+            ->call('clickCell', $second->getKey())
+            ->assertSet('swapFirst', null)
+            ->assertSee('تم التبديل');
+
+        $this->assertSame($this->lastNight->getKey(), $first->fresh()->shift_type_id);
+        $this->assertSame($this->day->getKey(), $second->fresh()->shift_type_id);
+    }
+
+    public function test_two_people_on_the_same_shift_are_not_reported_as_swapped(): void
+    {
+        [$roster, $employees] = $this->rosterFor([['shift_type_id' => $this->day->getKey(), 'off_label' => null]], 2, 1);
+
+        Livewire::actingAs($this->admin)
+            ->test(ViewRoster::class, ['record' => $roster->getKey()])
+            ->call('clickCell', $this->entryOf($roster, $employees[0], self::START)->getKey())
+            ->call('clickCell', $this->entryOf($roster, $employees[1], self::START)->getKey())
+            ->assertSet('lastSwap', null)
+            ->assertNotified('الاثنان على نفس النوبة');
+    }
+
+    public function test_a_swap_that_ends_an_absence_asks_first_and_undo_restores_the_absence(): void
+    {
+        [$roster, $employees] = $this->rosterFor([['shift_type_id' => $this->day->getKey(), 'off_label' => null]], 2, 1);
+
+        $absent = $this->entryOf($roster, $employees[0], self::START);
+        $absent->update(['status' => RosterEntry::STATUS_ABSENT]);
+        $working = app(RosterEditor::class)->setShift($this->entryOf($roster, $employees[1], self::START), $this->lastNight);
+
+        $page = Livewire::actingAs($this->admin)
+            ->test(ViewRoster::class, ['record' => $roster->getKey()])
+            ->call('clickCell', $absent->getKey())
+            ->call('clickCell', $working->getKey())
             ->assertActionMounted('confirmSwap');
+
+        $this->assertSame(RosterEntry::STATUS_ABSENT, $absent->fresh()->status);
+
+        $page->callMountedAction();
+        $this->assertSame(RosterEntry::STATUS_SCHEDULED, $absent->fresh()->status);
+
+        $page->call('undoLastSwap');
+        $this->assertSame(RosterEntry::STATUS_ABSENT, $absent->fresh()->status);
+        $this->assertSame($this->day->getKey(), $absent->fresh()->shift_type_id);
+        $this->assertSame($this->lastNight->getKey(), $working->fresh()->shift_type_id);
+    }
+
+    public function test_a_swap_that_gives_a_leave_day_a_shift_asks_first(): void
+    {
+        [$roster, $employees] = $this->rosterFor([['shift_type_id' => $this->day->getKey(), 'off_label' => null]]);
+
+        $first = $this->entryOf($roster, $employees[0], self::START);
+        $first->update(['status' => RosterEntry::STATUS_LEAVE]);
+        $second = $this->entryOf($roster, $employees[1], self::START);
+
+        Livewire::actingAs($this->admin)
+            ->test(ViewRoster::class, ['record' => $roster->getKey()])
+            ->call('clickCell', $first->getKey())
+            ->call('clickCell', $second->getKey())
+            ->assertActionMounted('confirmSwap');
+
+        $this->assertSame(RosterEntry::STATUS_LEAVE, $first->fresh()->status);
+    }
+
+    public function test_the_last_swap_can_be_undone_on_the_roster_page(): void
+    {
+        [$roster, $employees] = $this->rosterFor([['shift_type_id' => $this->day->getKey(), 'off_label' => null]], 2, 3);
+
+        $first = $this->entryOf($roster, $employees[0], self::START);
+        $second = $this->entryOf($roster, $employees[1], '2027-01-06');
+        $second->update(['status' => RosterEntry::STATUS_OFF, 'shift_type_id' => null, 'starts_at' => null, 'ends_at' => null]);
+
+        Livewire::actingAs($this->admin)
+            ->test(ViewRoster::class, ['record' => $roster->getKey()])
+            ->set('gridMode', 'week')
+            ->call('clickCell', $first->getKey())
+            ->call('clickCell', $second->getKey())
+            ->call('undoLastSwap');
+
+        $this->assertSame(RosterEntry::STATUS_SCHEDULED, $first->fresh()->status);
+        $this->assertSame(RosterEntry::STATUS_OFF, $second->fresh()->status);
     }
 
     public function test_an_employee_leaves_a_group_from_the_given_date(): void
@@ -277,5 +355,59 @@ class RosterAndLeaveWorkflowTest extends TestCase
             ->set('gridMode', 'matrix')
             ->assertSet('gridMode', 'matrix')
             ->assertSee($employees[0]->full_name);
+    }
+
+    public function test_the_week_view_lays_out_each_day_of_the_week_on_its_own_sheet(): void
+    {
+        [$roster, $employees] = $this->rosterFor([['shift_type_id' => $this->day->getKey(), 'off_label' => null]], 2, 10);
+
+        $this->entryOf($roster, $employees[1], '2027-01-06')->update(['status' => RosterEntry::STATUS_LEAVE]);
+
+        $from = CarbonImmutable::parse(self::START);
+        $week = app(RosterGrid::class)->week($roster->latestVersion(), $from, $from->addDays(6));
+
+        $this->assertCount(7, $week);
+        $this->assertSame('2027-01-04', $week[0]['date']);
+        $this->assertSame('2027-01-10', $week[6]['date']);
+
+        $leavesPerDay = collect($week)->map(fn (array $day): int => collect($day['lines'])->flatten(1)
+            ->filter(fn (?array $cell): bool => $cell !== null && $cell['status'] === RosterEntry::STATUS_LEAVE)
+            ->count());
+
+        $this->assertSame([0, 0, 1, 0, 0, 0, 0], $leavesPerDay->all());
+    }
+
+    public function test_the_week_view_moves_a_week_at_a_time_and_stops_at_the_ends_of_the_period(): void
+    {
+        [$roster] = $this->rosterFor([['shift_type_id' => $this->day->getKey(), 'off_label' => null]], 2, 10);
+
+        Livewire::actingAs($this->admin)
+            ->test(ViewRoster::class, ['record' => $roster->getKey()])
+            ->set('gridMode', 'week')
+            ->call('moveWeek', 7)
+            ->assertSet('dayDate', '2027-01-11')
+            ->call('moveWeek', 7)
+            ->assertSet('dayDate', '2027-01-13')
+            ->call('moveWeek', -7)
+            ->assertSet('dayDate', '2027-01-06');
+    }
+
+    public function test_two_taps_in_the_week_view_swap_two_shifts_on_different_days(): void
+    {
+        [$roster, $employees] = $this->rosterFor([['shift_type_id' => $this->day->getKey(), 'off_label' => null]], 2, 3);
+
+        $first = $this->entryOf($roster, $employees[0], self::START);
+        $second = $this->entryOf($roster, $employees[1], '2027-01-06');
+        $second->update(['status' => RosterEntry::STATUS_OFF, 'shift_type_id' => null, 'starts_at' => null, 'ends_at' => null]);
+
+        Livewire::actingAs($this->admin)
+            ->test(ViewRoster::class, ['record' => $roster->getKey()])
+            ->set('gridMode', 'week')
+            ->call('clickCell', $first->getKey())
+            ->assertSee('المختار: '.$employees[0]->full_name)
+            ->call('clickCell', $second->getKey());
+
+        $this->assertSame(RosterEntry::STATUS_OFF, $first->fresh()->status);
+        $this->assertSame($this->day->getKey(), $second->fresh()->shift_type_id);
     }
 }

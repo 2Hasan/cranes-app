@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\EmployeeStatus;
 use App\Exports\EmployeeReportExport;
 use App\Exports\HrReportExport;
+use App\Filament\Pages\DailySheetPage;
 use App\Models\CallSign;
 use App\Models\Employee;
 use App\Models\LeaveType;
@@ -25,6 +26,7 @@ use App\Services\RosterGenerator;
 use App\Services\SheetLayout;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 class WorkforceReportsTest extends TestCase
@@ -114,8 +116,8 @@ class WorkforceReportsTest extends TestCase
         $this->assertSame('ش 7', collect($sheet['shifts'])->firstWhere('name', 'نهار')['people'][0]['call_sign']);
     }
 
-    /** One employee on the day shift for the start day, in an approved roster. */
-    private function approveOneDayRoster(string $name): Employee
+    /** One employee on the day shift for the start day, in a roster that is approved unless told not to be. */
+    private function approveOneDayRoster(string $name, bool $approve = true): Employee
     {
         $user = User::factory()->create(['is_active' => true]);
         $group = WorkGroup::factory()->create(['name' => 'المجموعة أ']);
@@ -135,9 +137,69 @@ class WorkforceReportsTest extends TestCase
         app(GroupMembership::class)->assign($employee, $group, CarbonImmutable::parse(self::START));
 
         app(RosterGenerator::class)->generate($group, CarbonImmutable::parse(self::START), CarbonImmutable::parse(self::START), $user);
-        app(RosterApprover::class)->approve(RosterVersion::query()->firstOrFail(), $user);
+
+        if ($approve) {
+            app(RosterApprover::class)->approve(RosterVersion::query()->firstOrFail(), $user);
+        }
 
         return $employee;
+    }
+
+    public function test_the_week_sheet_has_the_seven_days_from_the_chosen_day(): void
+    {
+        $this->approveOneDayRoster('سعد النهاري');
+
+        $week = app(DailySheet::class)->week(CarbonImmutable::parse(self::START));
+
+        $this->assertCount(7, $week);
+        $this->assertSame(self::START, $week[0]['date']);
+        $this->assertSame('2027-01-10', $week[6]['date']);
+        $this->assertSame('سعد النهاري', $week[0]['grid'][0][0]['name']);
+        $this->assertNull($week[1]['grid'][0][0]);
+    }
+
+    public function test_a_draft_roster_is_not_shared_on_the_week_sheet(): void
+    {
+        $this->approveOneDayRoster('سعد النهاري', approve: false);
+
+        $week = app(DailySheet::class)->week(CarbonImmutable::parse(self::START));
+
+        $this->assertNull($week[0]['grid'][0][0]);
+    }
+
+    public function test_the_shared_sheet_week_mode_shows_every_day_of_the_approved_week(): void
+    {
+        $admin = User::factory()->create(['is_active' => true]);
+        $admin->assignRole('admin');
+        $this->approveOneDayRoster('سعد النهاري');
+
+        Livewire::actingAs($admin)
+            ->test(DailySheetPage::class)
+            ->set('data', ['date' => self::START])
+            ->set('mode', 'week')
+            ->assertSee('سعد النهاري')
+            ->assertSee('10/1/2027');
+    }
+
+    public function test_the_shared_sheet_moves_a_week_at_a_time(): void
+    {
+        $admin = User::factory()->create(['is_active' => true]);
+        $admin->assignRole('admin');
+
+        $component = Livewire::actingAs($admin)
+            ->test(DailySheetPage::class)
+            ->set('data', ['date' => self::START]);
+
+        $component->call('moveWeek', 7);
+
+        $this->assertSame('2027-01-11', $component->get('data')['date']);
+    }
+
+    public function test_the_week_sheet_pdf_is_produced(): void
+    {
+        $this->approveOneDayRoster('سعد النهاري');
+
+        $this->assertStringStartsWith('%PDF', app(DailySheetPdf::class)->renderWeek(CarbonImmutable::parse(self::START)));
     }
 
     public function test_the_daily_sheet_pdf_is_produced_and_the_page_opens(): void

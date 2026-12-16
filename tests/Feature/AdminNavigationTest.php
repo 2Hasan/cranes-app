@@ -26,7 +26,7 @@ class AdminNavigationTest extends TestCase
         $panel = Filament::getPanel('admin');
 
         $ungrouped = collect([...$panel->getResources(), ...$panel->getPages()])
-            ->reject(fn (string $item): bool => $item === Dashboard::class)
+            ->reject(fn (string $item): bool => is_a($item, Dashboard::class, true))
             ->filter(fn (string $item): bool => $item::getNavigationGroup() === null)
             ->values()
             ->all();

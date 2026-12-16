@@ -6,13 +6,10 @@ use App\Enums\EmployeeStatus;
 use App\Enums\WorkType;
 use App\Filament\Pages\DailySheetPage;
 use App\Filament\Pages\LeaveCalendarPage;
-use App\Filament\Resources\LeaveRequests\LeaveRequestResource;
-use App\Filament\Resources\PointsEntries\PointsEntryResource;
 use App\Models\CoverAssignment;
 use App\Models\Employee;
 use App\Models\EmployeeGroupAssignment;
 use App\Models\LeaveRequest;
-use App\Models\PointsLedgerEntry;
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
 use App\Models\ShiftType;
@@ -63,9 +60,6 @@ class WorkforceOverview extends StatsOverviewWidget
             ->whereBetween('work_date', [$today->startOfMonth()->toDateString(), $today->endOfMonth()->toDateString()])
             ->sum('hours');
 
-        $pendingLeaves = LeaveRequest::query()->where('status', LeaveRequest::STATUS_REQUESTED)->count();
-        $pendingPoints = PointsLedgerEntry::query()->where('status', PointsLedgerEntry::STATUS_PENDING)->count();
-
         return [
             Stat::make('إجمالي الموظفين', Employee::query()->where('status', EmployeeStatus::Active)->count())
                 ->icon('heroicon-o-users'),
@@ -79,14 +73,6 @@ class WorkforceOverview extends StatsOverviewWidget
             Stat::make('في إجازة الآن', $onLeaveIds->unique()->count())
                 ->icon('heroicon-o-calendar-days')
                 ->url(LeaveCalendarPage::canAccess() ? LeaveCalendarPage::getUrl() : null),
-            Stat::make('إجازات بانتظار الاعتماد', $pendingLeaves)
-                ->icon('heroicon-o-inbox-arrow-down')
-                ->color($pendingLeaves > 0 ? 'warning' : 'gray')
-                ->url(LeaveRequestResource::canViewAny() ? LeaveRequestResource::getUrl() : null),
-            Stat::make('إضافات النقاط بانتظار الاعتماد', $pendingPoints)
-                ->icon('heroicon-o-star')
-                ->color($pendingPoints > 0 ? 'warning' : 'gray')
-                ->url(PointsEntryResource::canViewAny() ? PointsEntryResource::getUrl() : null),
             Stat::make('ساعات العمل الإضافي هذا الشهر', number_format($overtimeThisMonth, 2))
                 ->icon('heroicon-o-clock'),
             ...$this->availablePerShift($date),
@@ -108,7 +94,7 @@ class WorkforceOverview extends StatsOverviewWidget
                 ->where('shift_type_id', $shift->getKey())
                 ->whereDate('work_date', $date)
                 ->where('status', RosterEntry::STATUS_SCHEDULED)
-                ->whereHas('version', fn ($versions) => $versions->where('status', RosterVersion::STATUS_APPROVED))
+                ->whereIn('roster_version_id', RosterVersion::publishedIds())
                 ->count())
                 ->description('متاح اليوم من الجدول المعتمد')
                 ->icon('heroicon-o-clock')

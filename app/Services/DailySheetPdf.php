@@ -16,8 +16,19 @@ class DailySheetPdf
      */
     public function render(CarbonImmutable $day): string
     {
-        $html = View::make('reports.daily-sheet', ['sheet' => $this->sheet->build($day)])->render();
+        return $this->toPdf(View::make('reports.daily-sheet', ['sheet' => $this->sheet->build($day)])->render());
+    }
 
+    /**
+     * Renders the seven days from the given day as one Arabic PDF, one day to a page.
+     */
+    public function renderWeek(CarbonImmutable $from): string
+    {
+        return $this->toPdf(View::make('reports.daily-sheet-week', ['sheets' => $this->sheet->week($from)])->render());
+    }
+
+    private function toPdf(string $html): string
+    {
         $tempDirectory = storage_path('app/mpdf');
 
         if (! is_dir($tempDirectory)) {

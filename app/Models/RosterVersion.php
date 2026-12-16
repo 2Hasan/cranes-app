@@ -47,4 +47,35 @@ class RosterVersion extends Model
     {
         return $this->status === self::STATUS_APPROVED;
     }
+
+    /**
+     * The published schedule: the newest approved version of each roster. Older approved versions are history.
+     *
+     * @return list<int>
+     */
+    public static function publishedIds(): array
+    {
+        return self::query()
+            ->where('status', self::STATUS_APPROVED)
+            ->orderBy('version_no')
+            ->pluck('id', 'roster_id')
+            ->values()
+            ->all();
+    }
+
+    /**
+     * One version per roster, so a shift is counted once however many versions hold it: the published one, or the
+     * newest draft of a roster that was never approved.
+     *
+     * @return list<int>
+     */
+    public static function currentIds(): array
+    {
+        return self::query()
+            ->orderByRaw('case when status = ? then 1 else 0 end', [self::STATUS_APPROVED])
+            ->orderBy('version_no')
+            ->pluck('id', 'roster_id')
+            ->values()
+            ->all();
+    }
 }

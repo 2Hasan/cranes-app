@@ -4,6 +4,21 @@ import { toPng } from 'html-to-image';
  * Makes the daily sheet as a PNG in the browser, so the server needs no headless browser. On a phone the image
  * goes straight to the system share sheet (WhatsApp and the rest); elsewhere it downloads.
  */
+/**
+ * The whole sheet's size, not the part a phone shows: its tables are wider than a phone's screen, and the picture
+ * only keeps the box it is given, so a box the size of the screen cuts the sheet off.
+ */
+function sheetSize(node) {
+    const style = getComputedStyle(node);
+    const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+    const tableWidths = [...node.querySelectorAll('.sheet-table')].map((table) => table.offsetWidth + padding);
+
+    return {
+        width: Math.ceil(Math.max(node.scrollWidth, ...tableWidths)),
+        height: Math.ceil(node.scrollHeight),
+    };
+}
+
 document.addEventListener('click', async (event) => {
     const button = event.target.closest('[data-sheet-png]');
 
@@ -17,7 +32,15 @@ document.addEventListener('click', async (event) => {
     button.disabled = true;
 
     try {
-        const dataUrl = await toPng(node, { pixelRatio: 2, backgroundColor: '#ffffff', cacheBust: true });
+        const { width, height } = sheetSize(node);
+        const dataUrl = await toPng(node, {
+            pixelRatio: 2,
+            backgroundColor: '#ffffff',
+            cacheBust: true,
+            width,
+            height,
+            style: { width: `${width}px`, height: `${height}px`, overflow: 'visible' },
+        });
         const file = new File([await (await fetch(dataUrl)).blob()], name, { type: 'image/png' });
         const onPhone = window.matchMedia('(pointer: coarse)').matches;
 

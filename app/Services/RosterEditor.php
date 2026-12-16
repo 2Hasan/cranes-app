@@ -8,6 +8,7 @@ use App\Models\RosterEntry;
 use App\Models\RosterVersion;
 use App\Models\ShiftType;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -39,14 +40,17 @@ class RosterEditor
         });
     }
 
-    /** Swaps the shifts of two entries. Each entry keeps its own employee and date. */
+    /**
+     * Swaps the shifts of two entries. Each entry keeps its own employee and date. The two can be in the rosters of two
+     * groups, but not in two versions of the same roster.
+     */
     public function swap(RosterEntry $first, RosterEntry $second, ?string $reason = null): void
     {
-        if ($first->roster_version_id !== $second->roster_version_id) {
-            throw ValidationException::withMessages(['swap' => 'لا يمكن تبديل نوبات من جدولين مختلفين.']);
+        if ($first->roster_version_id !== $second->roster_version_id && $first->version->roster_id === $second->version->roster_id) {
+            throw ValidationException::withMessages(['swap' => 'لا يمكن تبديل نوبات من نسختين مختلفتين للجدول نفسه.']);
         }
 
-        $this->edit($first->version, [$first->employee_id, $second->employee_id], $reason, 'roster.swap', function () use ($first, $second, $reason): void {
+        $this->edit([$first->version, $second->version], [$first->employee_id, $second->employee_id], $reason, 'roster.swap', function () use ($first, $second, $reason): void {
             $firstShift = $first->shiftType;
             $secondShift = $second->shiftType;
             $firstWasLeave = $first->status === RosterEntry::STATUS_LEAVE;
@@ -90,23 +94,62 @@ class RosterEditor
     }
 
     /**
-     * @param  callable(): mixed  $change
+     * The shift of an entry as it stands, for restore() to put back.
+     *
+     * @return array{id: int, shift_type_id: ?int, off_label: ?string, status: string, source: ?string, starts_at: ?string, ends_at: ?string}
      */
+    public function snapshot(RosterEntry $entry): array
+    {
+        return [
+            'id' => $entry->getKey(),
+            'shift_type_id' => $entry->shift_type_id,
+            'off_label' => $entry->off_label,
+            'status' => $entry->status,
+            'source' => $entry->source,
+            'starts_at' => $entry->starts_at?->toDateTimeString(),
+            'ends_at' => $entry->ends_at?->toDateTimeString(),
+        ];
+    }
+
     /**
+     * Puts entries back to their snapshots, under the same rules as any other edit.
+     *
+     * @param  list<array{id: int, shift_type_id: ?int, off_label: ?string, status: string, source: ?string, starts_at: ?string, ends_at: ?string}>  $snapshots
+     */
+    public function restore(array $snapshots, ?string $reason = null): void
+    {
+        $entries = RosterEntry::query()->with('version')->findMany(array_column($snapshots, 'id'))->keyBy('id');
+
+        if ($entries->count() !== count($snapshots)) {
+            throw ValidationException::withMessages(['swap' => 'تغيّر الجدول بعد التبديل، فلا يمكن التراجع عنه.']);
+        }
+
+        $this->edit($entries->pluck('version')->all(), $entries->pluck('employee_id')->all(), $reason, 'roster.undo_swap', function () use ($entries, $snapshots): void {
+            foreach ($snapshots as $snapshot) {
+                $entries[$snapshot['id']]->fill(Arr::except($snapshot, 'id'))->save();
+            }
+        });
+    }
+
+    /**
+     * @param  RosterVersion|list<RosterVersion>  $versions  Every version the change writes to.
      * @param  int|list<int>  $employeeIds  Every employee whose shifts the change can affect.
      * @param  callable(): mixed  $change
      */
-    private function edit(RosterVersion $version, int|array $employeeIds, ?string $reason, string $action, callable $change): mixed
+    private function edit(RosterVersion|array $versions, int|array $employeeIds, ?string $reason, string $action, callable $change): mixed
     {
-        if ($version->isApproved()) {
+        $versions = collect(is_array($versions) ? $versions : [$versions])
+            ->unique(fn (RosterVersion $version): int => $version->getKey());
+
+        if ($versions->contains(fn (RosterVersion $version): bool => $version->isApproved())) {
             throw ValidationException::withMessages(['version' => 'الجدول معتمد. التعديل يتم بإنشاء نسخة جديدة.']);
         }
 
-        return DB::transaction(function () use ($version, $employeeIds, $reason, $action, $change): mixed {
+        return DB::transaction(function () use ($versions, $employeeIds, $reason, $action, $change): mixed {
             $result = $change();
 
             $employeeEntries = RosterEntry::query()
-                ->where('roster_version_id', $version->getKey())
+                ->whereIn('roster_version_id', $versions->map(fn (RosterVersion $version): int => $version->getKey()))
                 ->whereIn('employee_id', (array) $employeeIds)
                 ->working()
                 ->with(['employee', 'shiftType'])
@@ -115,7 +158,11 @@ class RosterEditor
             $findings = $this->checker->restFindings($employeeEntries);
 
             if ($this->rules->hasBlock($findings)) {
-                $messages = collect($findings)->where('severity', RestRuleEngine::SEVERITY_BLOCK)->pluck('message')->all();
+                $messages = collect($findings)
+                    ->where('severity', RestRuleEngine::SEVERITY_BLOCK)
+                    ->map(fn (array $finding): string => $finding['employee'].' يوم '.$finding['date'].': '.$finding['message'])
+                    ->values()
+                    ->all();
 
                 throw ValidationException::withMessages(['rest' => $messages]);
             }
@@ -126,16 +173,18 @@ class RosterEditor
                 ]);
             }
 
-            if ($findings !== []) {
-                $this->audit->record(
-                    action: 'roster.rest_override',
-                    subject: $version,
-                    after: ['findings' => $findings],
-                    reason: $reason,
-                );
-            }
+            foreach ($versions as $version) {
+                if ($findings !== []) {
+                    $this->audit->record(
+                        action: 'roster.rest_override',
+                        subject: $version,
+                        after: ['findings' => $findings],
+                        reason: $reason,
+                    );
+                }
 
-            $this->audit->record(action: $action, subject: $version, reason: $reason);
+                $this->audit->record(action: $action, subject: $version, reason: $reason);
+            }
 
             return $result;
         });

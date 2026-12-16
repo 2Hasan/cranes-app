@@ -33,9 +33,9 @@
                     @if ($cell === null)
                         <td class="name"></td>
                         <td class="code"></td>
-                    @elseif ($interactive)
+                    @elseif ($interactive && $cell['entry_id'] !== null)
                         <td class="name">
-                            <button type="button" wire:click="suggestFor({{ $cell['employee_id'] }})">{{ $cell['name'] }}</button>
+                            <button type="button" class="{{ $swapFirst === $cell['entry_id'] ? 'selected' : '' }}" wire:click="clickCell({{ $cell['entry_id'] }})">{{ $cell['name'] }}</button>
                             @if ($cell['cover'])<span class="tag">تغطية</span>@endif
                         </td>
                         <td class="code">

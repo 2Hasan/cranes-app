@@ -22,7 +22,31 @@ class RosterApprover
         private AuditLogger $audit,
     ) {}
 
-    public function approve(RosterVersion $version, User $by, ?string $reason = null): RosterVersion
+    /**
+     * Approves several versions together, or none. All of them are checked before the first is approved, so nobody is
+     * notified of a schedule that is then refused.
+     *
+     * @param  iterable<RosterVersion>  $versions
+     */
+    public function approveAll(iterable $versions, User $by, ?string $reason = null): void
+    {
+        foreach ($versions as $version) {
+            $this->warningsOf($version, $reason);
+        }
+
+        DB::transaction(function () use ($versions, $by, $reason): void {
+            foreach ($versions as $version) {
+                $this->approve($version, $by, $reason);
+            }
+        });
+    }
+
+    /**
+     * The warnings of a version that can be approved with this reason; refuses one that cannot.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function warningsOf(RosterVersion $version, ?string $reason): array
     {
         if ($version->isApproved()) {
             throw ValidationException::withMessages(['version' => 'هذه النسخة معتمدة بالفعل.']);
@@ -43,6 +67,13 @@ class RosterApprover
                 'reason' => 'في الجدول '.count($warnings).' تحذيراً. اكتب سبب الاعتماد مع التحذيرات.',
             ]);
         }
+
+        return $warnings;
+    }
+
+    public function approve(RosterVersion $version, User $by, ?string $reason = null): RosterVersion
+    {
+        $warnings = $this->warningsOf($version, $reason);
 
         return DB::transaction(function () use ($version, $by, $reason, $warnings): RosterVersion {
             $version->update([

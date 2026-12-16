@@ -7,6 +7,7 @@ use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\PointClaim;
 use App\Models\RosterEntry;
+use App\Models\RosterVersion;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
@@ -33,6 +34,7 @@ class EmployeePortal
     public function summary(Employee $employee, CarbonImmutable $today): array
     {
         $upcoming = RosterEntry::query()
+            ->whereIn('roster_version_id', RosterVersion::currentIds())
             ->where('employee_id', $employee->getKey())
             ->whereIn('status', [RosterEntry::STATUS_SCHEDULED, RosterEntry::STATUS_COVER, RosterEntry::STATUS_LEAVE])
             ->whereBetween('work_date', [$today->toDateString(), $today->addDays(14)->toDateString()])

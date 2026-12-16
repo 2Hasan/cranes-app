@@ -8,6 +8,7 @@ use App\Models\LeaveLedgerEntry;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\RosterEntry;
+use App\Models\RosterVersion;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -247,6 +248,7 @@ class LeaveRequests
     public function workingDays(Employee $employee, CarbonImmutable $startsOn, CarbonImmutable $endsOn): int
     {
         $scheduled = RosterEntry::query()
+            ->whereIn('roster_version_id', RosterVersion::currentIds())
             ->where('employee_id', $employee->getKey())
             ->whereBetween('work_date', [$startsOn->toDateString(), $endsOn->toDateString()])
             ->where('status', RosterEntry::STATUS_SCHEDULED)

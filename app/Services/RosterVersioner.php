@@ -82,6 +82,60 @@ class RosterVersioner
     }
 
     /**
+     * The entry to change when this one is picked: itself in a draft, or its copy in the roster's draft, which is
+     * started when the roster has none.
+     */
+    public function draftEntry(RosterEntry $entry, User $by, string $reason): RosterEntry
+    {
+        $draft = $this->newDraft($entry->version->roster, $by, $reason);
+
+        if ($entry->roster_version_id === $draft->getKey()) {
+            return $entry;
+        }
+
+        $copy = RosterEntry::query()
+            ->where('roster_version_id', $draft->getKey())
+            ->where('employee_id', $entry->employee_id)
+            ->whereDate('work_date', $entry->work_date->toDateString())
+            ->where('shift_type_id', $entry->shift_type_id)
+            ->where('status', $entry->status)
+            ->first();
+
+        if ($copy === null) {
+            throw ValidationException::withMessages(['roster' => 'تغيّر الجدول منذ فتح الصفحة. حدّث الصفحة ثم أعد المحاولة.']);
+        }
+
+        return $copy;
+    }
+
+    /**
+     * Removes a draft that ended up the same as the published version it was started from. A draft whose shifts already
+     * count as worked is kept.
+     */
+    public function discardUnchanged(RosterVersion $draft): void
+    {
+        $published = $draft->roster->versions()
+            ->where('status', RosterVersion::STATUS_APPROVED)
+            ->orderByDesc('version_no')
+            ->first();
+
+        if ($draft->isApproved() || $published === null || $this->diff($published, $draft) !== [] || $draft->entries()->whereHas('usage')->exists()) {
+            return;
+        }
+
+        DB::transaction(function () use ($draft): void {
+            $this->audit->record(
+                action: 'roster.discard_draft',
+                subject: $draft->roster,
+                before: ['version' => $draft->version_no],
+            );
+
+            $draft->entries()->delete();
+            $draft->delete();
+        });
+    }
+
+    /**
      * Deletes a roster that was never approved, with its versions, entries and call-sign usage.
      */
     public function deleteDraft(Roster $roster, User $by): void
@@ -119,7 +173,8 @@ class RosterVersioner
      */
     public function diff(RosterVersion $older, RosterVersion $newer): array
     {
-        $describe = fn (RosterEntry $entry): string => $entry->shift_type_id !== null
+        // A leave or an absence keeps its planned shift on the entry, so the status decides, not the shift.
+        $describe = fn (RosterEntry $entry): string => $entry->isWorking()
             ? 'shift:'.$entry->shift_type_id
             : 'off:'.$entry->status;
 

@@ -6,6 +6,7 @@ use App\Models\RosterEntry;
 use App\Models\RosterVersion;
 use App\Models\ShiftType;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 
 /**
  * The roster as a grid: one row per employee, one column per day. Shared by the PDF and the Excel export.
@@ -112,18 +113,48 @@ class RosterGrid
      */
     public function day(RosterVersion $version, CarbonImmutable $date): array
     {
+        return $this->week($version, $date, $date)[0];
+    }
+
+    /**
+     * The days from one date to the other, each laid out as {@see day()} lays one out. One query covers all of them.
+     *
+     * @return list<array{date: string, group: string, shifts: list<string>, lines: list<list<array{entry_id: int, employee_id: int, name: string, code: string, status: string, cover: bool}|null>>}>
+     */
+    public function week(RosterVersion $version, CarbonImmutable $from, CarbonImmutable $to): array
+    {
         $roster = $version->roster()->with('group')->firstOrFail();
 
-        $entries = RosterEntry::query()
+        $entriesByDate = RosterEntry::query()
             ->where('roster_version_id', $version->getKey())
-            ->whereDate('work_date', $date->toDateString())
+            ->whereDate('work_date', '>=', $from->toDateString())
+            ->whereDate('work_date', '<=', $to->toDateString())
             ->with(['employee', 'shiftType', 'callSign'])
             ->get()
             ->sortBy(fn (RosterEntry $entry): string => $entry->employee->full_name)
-            ->values();
+            ->groupBy(fn (RosterEntry $entry): string => $entry->work_date->toDateString());
 
         $shifts = ShiftType::query()->where('is_active', true)->orderBy('starts_at')->get();
+        $group = str_replace('المجموعة ', '', $roster->group->name);
 
+        $days = [];
+
+        for ($date = $from; $date->lte($to); $date = $date->addDay()) {
+            $days[] = $this->sheetDay($date, $entriesByDate->get($date->toDateString(), collect()), $shifts, $group);
+        }
+
+        return $days;
+    }
+
+    /**
+     * One day's sheet from its entries (sorted by name) and the active shifts.
+     *
+     * @param  Collection<int, RosterEntry>  $entries
+     * @param  Collection<int, ShiftType>  $shifts
+     * @return array{date: string, group: string, shifts: list<string>, lines: list<list<array{entry_id: int, employee_id: int, name: string, code: string, status: string, cover: bool}|null>>}
+     */
+    private function sheetDay(CarbonImmutable $date, Collection $entries, Collection $shifts, string $group): array
+    {
         $columns = $shifts->map(fn (ShiftType $shift): array => $entries
             ->filter(fn (RosterEntry $entry): bool => (int) $entry->shift_type_id === $shift->getKey()
                 && in_array($entry->status, [RosterEntry::STATUS_SCHEDULED, RosterEntry::STATUS_COVER], true))
@@ -139,13 +170,11 @@ class RosterGrid
             ->values()
             ->all();
 
-        $lines = SheetLayout::lines($columns, $leaves);
-
         return [
             'date' => $date->toDateString(),
-            'group' => str_replace('المجموعة ', '', $roster->group->name),
+            'group' => $group,
             'shifts' => $shifts->pluck('name')->values()->all(),
-            'lines' => $lines,
+            'lines' => SheetLayout::lines($columns, $leaves),
         ];
     }
 
