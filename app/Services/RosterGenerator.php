@@ -66,33 +66,14 @@ class RosterGenerator
                 'created_by' => $by?->getKey(),
             ]);
 
-            $leaves = $this->approvedLeaves(array_column($shifts, 0), $from, $to);
-
-            $rows = array_map(function (array $shift) use ($version, $leaves): array {
-                $row = $this->row($version, ...$shift);
-                [$employeeId, $day] = $shift;
-
-                // A leave approved before the roster existed is on it from the start, keeping the planned shift.
-                if ($row['status'] === RosterEntry::STATUS_SCHEDULED && $leaves->get($employeeId, collect())->contains(
-                    fn (LeaveRequest $leave): bool => $leave->starts_on->toDateString() <= $day->toDateString()
-                        && $leave->ends_on->toDateString() >= $day->toDateString(),
-                )) {
-                    $row['status'] = RosterEntry::STATUS_LEAVE;
-                }
-
-                return $row;
-            }, $shifts);
-
-            foreach (array_chunk($rows, self::CHUNK_SIZE) as $chunk) {
-                RosterEntry::query()->insert($chunk);
-            }
+            $this->insert($version, $shifts, $from, $to);
 
             app(CallSigns::class)->plan($version);
 
             $this->audit->record(
                 action: 'roster.generate',
                 subject: $roster,
-                after: ['group' => $group->name, 'period' => [$from->toDateString(), $to->toDateString()], 'entries' => count($rows)],
+                after: ['group' => $group->name, 'period' => [$from->toDateString(), $to->toDateString()], 'entries' => count($shifts)],
             );
 
             return $roster;
@@ -100,11 +81,76 @@ class RosterGenerator
     }
 
     /**
-     * Builds a draft for every active group. A group that cannot have one is left out with the reason, and the rest
-     * are still made. A group that already has a roster for exactly this period keeps it, unless $replaceDrafts asks
-     * for one that was never approved to be deleted and made again.
+     * Adds to a draft the people and days it lacks, from the patterns, and changes nothing that is already on it.
      *
-     * @return array{rosters: list<Roster>, created: int, skipped: array<string, string>}
+     * @return int How many shifts were added.
+     */
+    public function addMissing(RosterVersion $version): int
+    {
+        if ($version->isApproved()) {
+            return 0;
+        }
+
+        $roster = $version->roster()->with('group')->firstOrFail();
+        $from = CarbonImmutable::instance($roster->period_start);
+        $to = CarbonImmutable::instance($roster->period_end);
+
+        $there = $version->entries()->get(['employee_id', 'work_date'])
+            ->mapWithKeys(fn (RosterEntry $entry): array => [$entry->employee_id.'|'.$entry->work_date->toDateString() => true]);
+
+        $shifts = array_values(array_filter(
+            $this->plannedShifts($roster->group, $from, $to),
+            fn (array $shift): bool => ! $there->has($shift[0].'|'.$shift[1]->toDateString()),
+        ));
+
+        if ($shifts !== []) {
+            DB::transaction(function () use ($version, $roster, $shifts, $from, $to): void {
+                $this->insert($version, $shifts, $from, $to);
+
+                app(CallSigns::class)->plan($version, onlyMissing: true);
+
+                $this->audit->record(action: 'roster.add_names', subject: $roster, after: ['entries' => count($shifts)]);
+            });
+        }
+
+        return count($shifts);
+    }
+
+    /**
+     * Writes the planned shifts on a version. A leave approved before then is on it from the start, keeping the
+     * planned shift.
+     *
+     * @param  list<array{0: int, 1: CarbonImmutable, 2: PatternStep}>  $shifts
+     */
+    private function insert(RosterVersion $version, array $shifts, CarbonImmutable $from, CarbonImmutable $to): void
+    {
+        $leaves = $this->approvedLeaves(array_column($shifts, 0), $from, $to);
+
+        $rows = array_map(function (array $shift) use ($version, $leaves): array {
+            $row = $this->row($version, ...$shift);
+            [$employeeId, $day] = $shift;
+
+            if ($row['status'] === RosterEntry::STATUS_SCHEDULED && $leaves->get($employeeId, collect())->contains(
+                fn (LeaveRequest $leave): bool => $leave->starts_on->toDateString() <= $day->toDateString()
+                    && $leave->ends_on->toDateString() >= $day->toDateString(),
+            )) {
+                $row['status'] = RosterEntry::STATUS_LEAVE;
+            }
+
+            return $row;
+        }, $shifts);
+
+        foreach (array_chunk($rows, self::CHUNK_SIZE) as $chunk) {
+            RosterEntry::query()->insert($chunk);
+        }
+    }
+
+    /**
+     * Builds a draft for every active group. A group that cannot have one is left out with the reason, and the rest
+     * are still made. A group that already has a roster for exactly this period keeps it, and a draft gets the people
+     * it lacks, unless $replaceDrafts asks for one that was never approved to be deleted and made again.
+     *
+     * @return array{rosters: list<Roster>, created: int, added: int, skipped: array<string, string>}
      */
     public function generateAll(CarbonImmutable $from, CarbonImmutable $to, ?User $by = null, bool $fillMissing = false, bool $replaceDrafts = false): array
     {
@@ -113,6 +159,7 @@ class RosterGenerator
         $rosters = [];
         $skipped = [];
         $created = 0;
+        $added = 0;
 
         foreach (WorkGroup::query()->where('is_active', true)->orderBy('name')->get() as $group) {
             $existing = $fillMissing ? collect() : Roster::query()
@@ -126,10 +173,29 @@ class RosterGenerator
                 && ! $existing->contains(fn (Roster $roster): bool => $roster->versions->contains(fn (RosterVersion $version): bool => $version->isApproved()));
 
             if ($existing->isNotEmpty() && ! $replaceable) {
-                $rosters[] = $existing->first();
-                $skipped[$group->name] = $existing->first()->versions->contains(fn (RosterVersion $version): bool => $version->isApproved())
-                    ? 'لها جدول معتمد لنفس الفترة، ولم يتغير.'
-                    : 'لها مسودة لنفس الفترة، ولم تتغير. لإعادة إنشائها فعّل «احذف مسودات نفس الفترة».';
+                $kept = $existing->first();
+                $rosters[] = $kept;
+                $latest = $kept->versions->sortBy('version_no')->last();
+
+                if ($latest->isApproved()) {
+                    $skipped[$group->name] = 'لها جدول معتمد لنفس الفترة، ولم يتغير.';
+
+                    continue;
+                }
+
+                try {
+                    $new = $this->addMissing($latest);
+                } catch (ValidationException $exception) {
+                    $skipped[$group->name] = collect($exception->errors())->flatten()->implode(' ');
+
+                    continue;
+                }
+
+                $added += $new;
+
+                if ($new === 0) {
+                    $skipped[$group->name] = 'لها مسودة لنفس الفترة، ولم تتغير. لإعادة إنشائها فعّل «احذف مسودات نفس الفترة».';
+                }
 
                 continue;
             }
@@ -161,7 +227,7 @@ class RosterGenerator
             $created += count($made);
         }
 
-        return ['rosters' => $rosters, 'created' => $created, 'skipped' => $skipped];
+        return ['rosters' => $rosters, 'created' => $created, 'added' => $added, 'skipped' => $skipped];
     }
 
     /**
@@ -283,10 +349,17 @@ class RosterGenerator
 
         $assignments = EmployeeGroupAssignment::query()
             ->where('work_group_id', $group->getKey())
-            ->whereDate('starts_on', '<=', $to->toDateString())
+            // Someone in the group today counts for a period that is already over, too.
+            ->whereDate('starts_on', '<=', $to->max(CarbonImmutable::today())->toDateString())
             ->where(fn ($open) => $open->whereNull('ends_on')->orWhereDate('ends_on', '>=', $from->toDateString()))
             ->with('employee')
             ->get();
+
+        // A group's first pattern, once in force, also fills the days before it: the group had no other one then.
+        $firstPattern = $groupPatterns->first();
+        $earlierDays = $firstPattern->starts_on->lte(CarbonImmutable::today())
+            ? $this->resolver->cycleOn(CarbonImmutable::instance($firstPattern->starts_on), $groupPatterns, collect())
+            : null;
 
         $shifts = [];
 
@@ -300,13 +373,13 @@ class RosterGenerator
                 ->with('version.steps.shiftType')
                 ->get();
 
-            $start = CarbonImmutable::instance($assignment->starts_on)->max($from);
+            $start = $this->firstDayOn($assignment, $from);
             $end = $assignment->ends_on !== null
                 ? CarbonImmutable::instance($assignment->ends_on)->min($to)
                 : $to;
 
             for ($day = $start; $day->lte($end); $day = $day->addDay()) {
-                $cycle = $this->resolver->cycleOn($day, $groupPatterns, $overrides);
+                $cycle = $this->resolver->cycleOn($day, $groupPatterns, $overrides) ?? $earlierDays;
                 $step = $cycle === null ? null : $this->resolver->stepOn($day, $cycle);
 
                 if ($step !== null) {
@@ -316,6 +389,28 @@ class RosterGenerator
         }
 
         return $shifts;
+    }
+
+    /**
+     * The first day of the period an assignment puts its employee on the roster. Someone already in their first group
+     * is on it from the start of the period, or from the day they began work, because the assignment date only says
+     * when they were entered. A move between groups, or a date still to come, counts from its own day.
+     */
+    private function firstDayOn(EmployeeGroupAssignment $assignment, CarbonImmutable $from): CarbonImmutable
+    {
+        $startsOn = CarbonImmutable::instance($assignment->starts_on);
+        $ownDay = $startsOn->max($from);
+
+        if ($startsOn->gt(CarbonImmutable::today()) || EmployeeGroupAssignment::query()
+            ->where('employee_id', $assignment->employee_id)
+            ->whereDate('starts_on', '<', $startsOn->toDateString())
+            ->exists()) {
+            return $ownDay;
+        }
+
+        $hired = $assignment->employee->start_date;
+
+        return ($hired === null ? $from : CarbonImmutable::instance($hired)->max($from))->min($ownDay);
     }
 
     /**

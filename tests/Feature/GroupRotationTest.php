@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\EmployeeStatus;
 use App\Enums\WorkType;
+use App\Exports\RosterExport;
 use App\Filament\Pages\DailySheetPage;
 use App\Filament\Resources\Rosters\Pages\ManageRosters;
 use App\Filament\Resources\Rosters\Pages\ViewRoster;
@@ -31,6 +32,7 @@ use App\Services\RosterChecker;
 use App\Services\RosterEditor;
 use App\Services\RosterGenerator;
 use App\Services\RosterGrid;
+use App\Services\RosterReportPdf;
 use App\Services\RosterSelection;
 use Carbon\CarbonImmutable;
 use Database\Seeders\RolePermissionSeeder;
@@ -230,7 +232,7 @@ class GroupRotationTest extends TestCase
         $this->assertSame(5, Roster::query()->count());
     }
 
-    public function test_the_roster_page_shows_every_group_and_can_narrow_to_its_own(): void
+    public function test_the_roster_page_shows_every_group(): void
     {
         $rosters = $this->allRosters();
 
@@ -239,10 +241,6 @@ class GroupRotationTest extends TestCase
             ->assertSee('موظف أ')
             ->assertSee('موظف ب')
             ->assertSee('موظف هـ')
-            ->set('allGroups', false)
-            ->assertSee('موظف أ')
-            ->assertDontSee('موظف هـ')
-            ->set('allGroups', true)
             ->set('gridMode', 'matrix')
             ->assertSee('المجموعة أ')
             ->assertSee('موظف هـ');
@@ -292,7 +290,7 @@ class GroupRotationTest extends TestCase
 
         Livewire::actingAs($this->admin)
             ->test(ViewRoster::class, ['record' => $rosters[0]->getKey()])
-            ->callAction('approveAll', ['reason' => 'اعتماد الدورة'])
+            ->callAction('approve', ['reason' => 'اعتماد الدورة'])
             ->assertHasNoActionErrors();
 
         $this->assertSame(0, RosterVersion::query()->where('status', RosterVersion::STATUS_DRAFT)->count());
@@ -646,6 +644,116 @@ class GroupRotationTest extends TestCase
         $this->assertEmpty(array_intersect($old, Roster::query()->pluck('id')->all()));
         $own = Roster::query()->where('work_group_id', $second->getKey())->firstOrFail();
         $this->assertSame('نهار', $this->entry($own, 'موظف ب')->shiftType->name);
+    }
+
+    /** A group whose pattern and only member both take effect on $today, counting the cycle from the start day. */
+    private function groupAddedOn(string $today, ?string $hiredOn = null): WorkGroup
+    {
+        CarbonImmutable::setTestNow($today.' 10:00');
+
+        $group = WorkGroup::factory()->create(['name' => 'المجموعة أ']);
+        app(PatternAssignments::class)->assignGroup($group, $this->cycle()->versions()->firstOrFail(), $this->start(), CarbonImmutable::today(), $this->admin);
+
+        $employee = Employee::factory()->create(['full_name' => 'موظف أ', 'status' => EmployeeStatus::Active, 'start_date' => $hiredOn]);
+        app(GroupMembership::class)->assign($employee, $group, CarbonImmutable::today());
+
+        return $group;
+    }
+
+    public function test_someone_added_to_their_first_group_today_is_on_the_whole_roster(): void
+    {
+        $roster = $this->generate($this->groupAddedOn('2027-01-07'));
+
+        $this->assertSame([], app(RosterGenerator::class)->blankDays($roster));
+        $this->assertSame('نهار', $this->entry($roster, 'موظف أ')->shiftType->name);
+
+        CarbonImmutable::setTestNow();
+    }
+
+    public function test_someone_hired_during_the_period_is_on_it_from_their_first_day_of_work(): void
+    {
+        $roster = $this->generate($this->groupAddedOn('2027-01-07', hiredOn: '2027-01-07'));
+
+        $this->assertSame(['2027-01-05', '2027-01-06'], app(RosterGenerator::class)->blankDays($roster));
+
+        CarbonImmutable::setTestNow();
+    }
+
+    public function test_the_roster_opens_on_today_when_it_is_inside_the_period(): void
+    {
+        $roster = $this->generate($this->group('أ'));
+        CarbonImmutable::setTestNow('2027-01-07 10:00');
+
+        $this->rosterPage($roster)->assertSet('dayDate', '2027-01-07');
+
+        CarbonImmutable::setTestNow();
+    }
+
+    public function test_creating_again_adds_the_missing_people_and_keeps_what_was_edited(): void
+    {
+        $rosters = $this->allRosters();
+        $edited = $this->entry($rosters[0], 'موظف أ');
+        app(RosterEditor::class)->setShift($edited, $this->shift('first_night'), 'تعديل');
+        $this->member($rosters[0]->group, 'موظف جديد');
+
+        $this->createForAll();
+
+        $this->assertSame(5, Roster::query()->count());
+        $this->assertSame(5, $rosters[0]->latestVersion()->entries()->whereHas('employee', fn ($employees) => $employees->where('full_name', 'موظف جديد'))->count());
+        $this->assertSame($this->shift('first_night')->getKey(), $edited->fresh()->shift_type_id);
+    }
+
+    public function test_the_update_names_button_adds_the_people_who_joined_after_the_roster_was_made(): void
+    {
+        $rosters = $this->allRosters();
+        $this->member($rosters[4]->group, 'موظف جديد');
+
+        $this->rosterPage($rosters[0])
+            ->assertDontSee('موظف جديد')
+            ->callAction('updateNames')
+            ->assertSee('موظف جديد');
+    }
+
+    public function test_the_list_has_one_row_for_a_period_with_all_its_groups(): void
+    {
+        $rosters = $this->allRosters();
+
+        Livewire::actingAs($this->admin)
+            ->test(ManageRosters::class)
+            ->assertCountTableRecords(1)
+            ->assertCanSeeTableRecords([$rosters[0]])
+            ->assertSee('أ، ب، ج، د، هـ');
+    }
+
+    public function test_deleting_the_roster_deletes_every_groups_draft(): void
+    {
+        $rosters = $this->allRosters();
+
+        $this->rosterPage($rosters[0])->callAction('deleteDraft');
+
+        $this->assertSame(0, Roster::query()->count());
+    }
+
+    public function test_a_new_version_of_an_approved_roster_is_started_for_every_group(): void
+    {
+        $rosters = $this->allRosters();
+        $page = $this->rosterPage($rosters[0])->callAction('approve', ['reason' => 'اعتماد']);
+
+        $page->callAction('newVersion', ['reason' => 'تعديل']);
+
+        $this->assertSame(5, RosterVersion::query()->where('status', RosterVersion::STATUS_DRAFT)->where('version_no', 2)->count());
+    }
+
+    public function test_the_export_has_every_group(): void
+    {
+        $rosters = $this->allRosters();
+        $versions = app(RosterSelection::class)->alongside($rosters[0], $this->start(), $this->start()->addDays(4));
+
+        $rows = (new RosterExport($rosters[0]->latestVersion(), app(RosterGrid::class), $versions))->array();
+
+        $this->assertSame('المجموعة', $rows[0][0]);
+        $this->assertSame(['أ', 'ب', 'ج', 'د', 'هـ'], array_column(array_slice($rows, 1), 0));
+        $this->assertStringStartsWith('%PDF', app(RosterReportPdf::class)->render($rosters[0]->latestVersion(), $versions));
     }
 
     public function test_the_overtime_figure_counts_days_not_hours(): void

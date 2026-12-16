@@ -1,8 +1,9 @@
+@php($manyGroups = count(array_unique(array_column($grid['rows'], 'group'))) > 1)
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="utf-8">
-    <title>جدول النوبات {{ $version->roster->group->name }}</title>
+    <title>جدول النوبات {{ $manyGroups ? '' : $version->roster->group->name }}</title>
     <style>
         body { font-family: dejavusans, sans-serif; font-size: 8pt; color: #14202b; direction: rtl; }
         .header { border-bottom: 3px solid #f2b705; padding-bottom: 6px; margin-bottom: 8px; }
@@ -17,12 +18,15 @@
 </head>
 <body>
     <div class="header">
-        <h1>جدول {{ $version->roster->group->name }}</h1>
+        <h1>{{ $manyGroups ? 'جدول النوبات' : 'جدول '.$version->roster->group->name }}</h1>
         <div class="muted">
             من <span dir="ltr">{{ $version->roster->period_start->format('Y-m-d') }}</span>
             إلى <span dir="ltr">{{ $version->roster->period_end->format('Y-m-d') }}</span>
-            — الإصدار <span dir="ltr">{{ $version->version_no }}</span>
-            — الحالة: {{ $version->isApproved() ? 'معتمد' : 'مسودة' }}
+            {{-- With several groups each has its own version, so none is named. --}}
+            @unless ($manyGroups)
+                — الإصدار <span dir="ltr">{{ $version->version_no }}</span>
+                — الحالة: {{ $version->isApproved() ? 'معتمد' : 'مسودة' }}
+            @endunless
             — تاريخ الطباعة: <span dir="ltr">{{ $generatedAt }}</span>
         </div>
     </div>
@@ -30,6 +34,9 @@
     <table>
         <thead>
             <tr>
+                @if ($manyGroups)
+                    <th>المجموعة</th>
+                @endif
                 <th>الموظف</th>
                 <th>الرقم الوظيفي</th>
                 @foreach ($grid['dates'] as $date)
@@ -40,6 +47,9 @@
         <tbody>
             @foreach ($grid['rows'] as $row)
                 <tr>
+                    @if ($manyGroups)
+                        <td>{{ $row['group'] }}</td>
+                    @endif
                     <td class="name">{{ $row['name'] }}</td>
                     <td dir="ltr">{{ $row['number'] }}</td>
                     @foreach ($row['cells'] as $cell)

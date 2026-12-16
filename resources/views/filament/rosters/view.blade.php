@@ -1,13 +1,13 @@
 <x-filament-panels::page>
-    @php($latest = $this->getRecord()->latestVersion())
+    @php($status = $this->status())
     @php($week = $gridMode === 'week' ? $this->weekGrid() : null)
 
     <div class="space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <p class="text-sm text-gray-600 dark:text-gray-400">
-                @if ($latest === null)
+                @if ($status === 'none')
                     لا توجد نسخة لهذا الجدول بعد.
-                @elseif ($latest->isApproved())
+                @elseif ($status === 'approved')
                     الجدول معتمد. للتعديل استخدم «تعديل بنسخة جديدة».
                 @else
                     اضغط على شخص لاختياره، ثم على شخص آخر لتبديل نوبتيهما، أو على «انقل هنا» لنقله لخانة فاضية. التعديل يتم فوراً ويمكن التراجع عنه.
@@ -31,19 +31,6 @@
                 </button>
             </div>
 
-            @if ($this->hasOtherGroups())
-                <div class="inline-flex rounded-lg bg-gray-100 p-1 text-sm dark:bg-gray-800">
-                    <button type="button" wire:click="$set('allGroups', true)"
-                        class="rounded-md px-3 py-1.5 font-semibold {{ $allGroups ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-900 dark:text-white' : 'text-gray-500' }}">
-                        كل المجموعات
-                    </button>
-                    <button type="button" wire:click="$set('allGroups', false)"
-                        class="rounded-md px-3 py-1.5 font-semibold {{ $allGroups ? 'text-gray-500' : 'bg-white text-gray-900 shadow-sm dark:bg-gray-900 dark:text-white' }}">
-                        {{ $this->getRecord()->group->name }} فقط
-                    </button>
-                </div>
-            @endif
-
             @if ($gridMode !== 'matrix')
                 <select wire:model.live="dayDate" class="rounded-lg border-gray-300 text-sm dark:border-white/10 dark:bg-gray-900">
                     @foreach ($this->days() as $value => $label)
@@ -60,6 +47,14 @@
                 </div>
             @endif
         </div>
+
+        @if ($status === 'draft' && ($notes = $this->missingNotes()) !== [])
+            <div class="space-y-1 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900 dark:text-amber-100">
+                @foreach ($notes as $note)
+                    <p>{{ $note }}</p>
+                @endforeach
+            </div>
+        @endif
 
         @if ($gridMode === 'day')
             @include('filament.rosters.day', ['day' => $this->dayGrid()])

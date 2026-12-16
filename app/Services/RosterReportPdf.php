@@ -12,15 +12,18 @@ class RosterReportPdf
     public function __construct(private RosterGrid $grid) {}
 
     /**
-     * Renders one roster version as an Arabic PDF, in the same style as the other reports.
+     * Renders a roster as an Arabic PDF, in the same style as the other reports: one version, or with $shownVersions
+     * every group's.
+     *
+     * @param  array<string, list<int>>|null  $shownVersions
      */
-    public function render(RosterVersion $version): string
+    public function render(RosterVersion $version, ?array $shownVersions = null): string
     {
         $version->loadMissing('roster.group');
 
         $html = View::make('reports.roster', [
             'version' => $version,
-            'grid' => $this->grid->build($version),
+            'grid' => $this->grid->build($version, $shownVersions),
             'generatedAt' => now()->format('Y-m-d H:i'),
         ])->render();
 

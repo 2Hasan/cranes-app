@@ -15,30 +15,29 @@ use Illuminate\Support\Collection;
 class RosterGrid
 {
     /**
-     * @return array{dates: list<string>, rows: list<array{name: string, number: string, cells: list<string>}>}
+     * The export's rows: this version's people, or with $shownVersions every group's, one group after the other.
+     *
+     * @param  array<string, list<int>>|null  $shownVersions
+     * @return array{dates: list<string>, rows: list<array{name: string, number: string, group: string, cells: list<string>}>}
      */
-    public function build(RosterVersion $version): array
+    public function build(RosterVersion $version, ?array $shownVersions = null): array
     {
         $dates = $this->periodDates($version);
 
-        $entries = RosterEntry::query()
-            ->where('roster_version_id', $version->getKey())
-            ->with(['employee', 'shiftType'])
-            ->get()
-            ->groupBy('employee_id');
-
-        $rows = $entries
-            ->map(function ($employeeEntries) use ($dates): array {
+        $rows = $this->entries($version, $dates[0], $dates[count($dates) - 1], $shownVersions)
+            ->groupBy('employee_id')
+            ->map(function (Collection $employeeEntries) use ($dates): array {
                 $byDate = $employeeEntries->keyBy(fn (RosterEntry $entry): string => $entry->work_date->toDateString());
                 $first = $employeeEntries->first();
 
                 return [
                     'name' => $first->employee->full_name,
                     'number' => $first->employee->employee_number,
+                    'group' => $this->groupLetter($first),
                     'cells' => array_map(fn (string $date): string => $this->label($byDate->get($date)), $dates),
                 ];
             })
-            ->sortBy('name')
+            ->sortBy([['group', 'asc'], ['name', 'asc']])
             ->values()
             ->all();
 

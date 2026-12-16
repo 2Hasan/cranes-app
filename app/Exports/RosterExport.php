@@ -8,9 +8,11 @@ use Maatwebsite\Excel\Concerns\FromArray;
 
 class RosterExport implements FromArray
 {
+    /** @param  array<string, list<int>>|null  $shownVersions  Version ids by date, to export every group's roster. */
     public function __construct(
         private RosterVersion $version,
         private RosterGrid $grid,
+        private ?array $shownVersions = null,
     ) {}
 
     /**
@@ -18,12 +20,13 @@ class RosterExport implements FromArray
      */
     public function array(): array
     {
-        $grid = $this->grid->build($this->version);
+        $grid = $this->grid->build($this->version, $this->shownVersions);
+        $manyGroups = count(array_unique(array_column($grid['rows'], 'group'))) > 1;
 
-        $header = ['الموظف', 'الرقم الوظيفي', ...$grid['dates']];
+        $header = [...($manyGroups ? ['المجموعة'] : []), 'الموظف', 'الرقم الوظيفي', ...$grid['dates']];
 
         $rows = array_map(
-            fn (array $row): array => [$row['name'], $row['number'], ...$row['cells']],
+            fn (array $row): array => [...($manyGroups ? [$row['group']] : []), $row['name'], $row['number'], ...$row['cells']],
             $grid['rows'],
         );
 

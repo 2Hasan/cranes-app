@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -42,6 +43,18 @@ class Roster extends Model
     public function entries(): HasManyThrough
     {
         return $this->hasManyThrough(RosterEntry::class, RosterVersion::class, 'roster_id', 'roster_version_id');
+    }
+
+    /**
+     * The rosters of every group for exactly this period, this one among them. The user sees them as one roster.
+     *
+     * @return Builder<Roster>
+     */
+    public function samePeriod(): Builder
+    {
+        return self::query()
+            ->whereDate('period_start', $this->period_start->toDateString())
+            ->whereDate('period_end', $this->period_end->toDateString());
     }
 
     public function latestVersion(): ?RosterVersion

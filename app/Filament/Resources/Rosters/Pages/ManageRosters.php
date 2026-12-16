@@ -2,8 +2,10 @@
 
 namespace App\Filament\Resources\Rosters\Pages;
 
+use App\Enums\EmployeeStatus;
 use App\Filament\Resources\Rosters\RosterResource;
 use App\Models\CallSign;
+use App\Models\Employee;
 use App\Models\EmployeeCallSignPin;
 use App\Models\Roster;
 use App\Models\WorkGroup;
@@ -197,6 +199,18 @@ class ManageRosters extends ManageRecords
                     $blank[0],
                 );
             }
+        }
+
+        $ungrouped = Employee::query()
+            ->shift()
+            ->where('status', EmployeeStatus::Active)
+            ->whereDoesntHave('groupAssignments', fn ($assignments) => $assignments
+                ->whereNull('ends_on')
+                ->orWhereDate('ends_on', '>=', now()->toDateString()))
+            ->count();
+
+        if ($ungrouped > 0) {
+            $notes[] = $ungrouped.' من موظفي النوبات ما لهم مجموعة، فما يطلعون في الجدول. أضفهم من «المجموعات» ← «الأعضاء».';
         }
 
         if (! CallSign::query()->where('is_active', true)->exists() && ! EmployeeCallSignPin::query()->where('enabled', true)->exists()) {

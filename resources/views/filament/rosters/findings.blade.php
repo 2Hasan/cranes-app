@@ -20,7 +20,7 @@
         <h3 class="mb-2 font-semibold">النقص عن الحد الأدنى</h3>
         @forelse ($understaffed as $shortage)
             <div class="mb-2 rounded-lg border border-amber-300 p-3">
-                {{ $shortage['date'] }} — {{ $shortage['shift'] }}: {{ $shortage['count'] }} من {{ $shortage['minimum'] }}
+                {{ $shortage['date'] }} — {{ isset($shortage['group']) ? $shortage['group'].'، ' : '' }}{{ $shortage['shift'] }}: {{ $shortage['count'] }} من {{ $shortage['minimum'] }}
             </div>
         @empty
             <p class="text-gray-500">لا يوجد نقص.</p>

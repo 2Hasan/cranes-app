@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Rosters\Pages;
 
+use App\Enums\EmployeeStatus;
 use App\Exports\RosterExport;
 use App\Filament\Concerns\SwapsRosterEntries;
 use App\Filament\Resources\Rosters\RosterResource;
@@ -13,12 +14,14 @@ use App\Models\Roster;
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
 use App\Models\ShiftType;
+use App\Models\WorkGroup;
 use App\Services\AuditLogger;
 use App\Services\CallSigns;
 use App\Services\LeaveRequests;
 use App\Services\RosterApprover;
 use App\Services\RosterChecker;
 use App\Services\RosterEditor;
+use App\Services\RosterGenerator;
 use App\Services\RosterGrid;
 use App\Services\RosterReportPdf;
 use App\Services\RosterSelection;
@@ -35,11 +38,13 @@ use Filament\Resources\Pages\ViewRecord;
 use Filament\Schemas\Components\Utilities\Get;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Facades\Excel;
 
 /**
- * The roster page. A tap on a shift picks it: a second tap swaps the two, and the bar at the bottom edits the picked
+ * The roster page. The groups' rosters for one period are one roster to the user, so they are shown together and the
+ * page's actions apply to all of them. A tap on a shift picks it: a second tap swaps the two, and the bar at the bottom edits the picked
  * one or suggests a cover for it. In the full grid, a tap on a name suggests covers for that person.
  */
 class ViewRoster extends ViewRecord
@@ -56,12 +61,39 @@ class ViewRoster extends ViewRecord
     /** The day the day view shows, as Y-m-d; empty means the first day of the period. */
     public string $dayDate = '';
 
-    /** Whether the other groups' rosters are shown beside this one. */
-    public bool $allGroups = true;
+    public function mount(int|string $record): void
+    {
+        parent::mount($record);
+
+        $today = now()->toDateString();
+
+        if (array_key_exists($today, $this->dateOptions())) {
+            $this->dayDate = $today;
+        }
+    }
+
+    public function getTitle(): string
+    {
+        $roster = $this->getRecord();
+
+        return 'جدول النوبات '.$roster->period_start->format('j/n').' – '.$roster->period_end->format('j/n/Y');
+    }
+
+    /** 'approved' when every group's roster for the period is, 'draft' while one is not, 'none' without versions. */
+    public function status(): string
+    {
+        $versions = $this->periodVersions();
+
+        return match (true) {
+            $versions->isEmpty() => 'none',
+            $versions->every(fn (RosterVersion $version): bool => $version->isApproved()) => 'approved',
+            default => 'draft',
+        };
+    }
 
     protected function swapRefusal(): ?string
     {
-        return $this->getRecord()->latestVersion()?->isApproved()
+        return $this->status() === 'approved'
             ? 'الجدول معتمد. أنشئ نسخة جديدة من زر «تعديل بنسخة جديدة» لتعديل النوبات.'
             : null;
     }
@@ -100,17 +132,37 @@ class ViewRoster extends ViewRecord
         $this->mountAction('suggestCover', ['employee' => $employeeId]);
     }
 
-    /** Whether another group has a roster inside this period, so there is something to show beside this one. */
-    public function hasOtherGroups(): bool
+    /**
+     * Why some names may be missing: active groups with no roster for this period, and shift workers in no group.
+     *
+     * @return list<string>
+     */
+    public function missingNotes(): array
     {
-        $roster = $this->getRecord();
+        $notes = [];
+        $groups = WorkGroup::query()
+            ->where('is_active', true)
+            ->whereKeyNot($this->periodRosters()->pluck('work_group_id'))
+            ->orderBy('name')
+            ->pluck('name');
 
-        return Roster::query()
-            ->where('work_group_id', '!=', $roster->work_group_id)
-            ->whereDate('period_start', '<=', $roster->period_end->toDateString())
-            ->whereDate('period_end', '>=', $roster->period_start->toDateString())
-            ->whereHas('versions')
-            ->exists();
+        if ($groups->isNotEmpty()) {
+            $notes[] = 'مجموعات ما لها جدول في هذه الفترة: '.$groups->implode('، ').'. تأكد أن لها أعضاء، ثم اضغط «تحديث الأسماء».';
+        }
+
+        $ungrouped = Employee::query()
+            ->shift()
+            ->where('status', EmployeeStatus::Active)
+            ->whereDoesntHave('groupAssignments', fn ($assignments) => $assignments
+                ->whereNull('ends_on')
+                ->orWhereDate('ends_on', '>=', now()->toDateString()))
+            ->count();
+
+        if ($ungrouped > 0) {
+            $notes[] = $ungrouped.' من موظفي النوبات ما لهم مجموعة، فما يطلعون في الجدول. أضفهم من «المجموعات» ← «الأعضاء».';
+        }
+
+        return $notes;
     }
 
     /** @return array{dates: list<string>, rows: list<array<string, mixed>>, summaries: array<string, list<string>>, groupNames: array<string, string>} */
@@ -179,65 +231,25 @@ class ViewRoster extends ViewRecord
                 ->modalHeading('المخالفات والنقص')
                 ->modalSubmitAction(false)
                 ->modalCancelActionLabel('إغلاق')
-                ->modalContent(fn (Roster $record) => view(
-                    'filament.rosters.findings',
-                    $record->latestVersion() === null
-                        ? ['findings' => [], 'understaffed' => []]
-                        : app(RosterChecker::class)->check($record->latestVersion()),
-                )),
+                ->modalContent(fn (): View => view('filament.rosters.findings', $this->checked($this->periodVersions()))),
             Action::make('approve')
                 ->label('اعتماد الجدول')
                 ->color('success')
                 ->icon('heroicon-o-check-badge')
-                ->visible(fn (Roster $record): bool => (auth()->user()?->can('rosters.approve') ?? false)
-                    && $record->latestVersion() !== null
-                    && ! $record->latestVersion()->isApproved())
-                ->modalDescription(function (Roster $record): ?string {
-                    $version = $record->latestVersion();
-
-                    if ($version === null) {
-                        return null;
-                    }
-
-                    $checked = app(RosterChecker::class)->check($version);
+                ->visible(fn (): bool => (auth()->user()?->can('rosters.approve') ?? false) && $this->periodDrafts()->isNotEmpty())
+                ->modalDescription(function (): string {
+                    $drafts = $this->periodDrafts();
+                    $checked = $this->checked($drafts);
 
                     $warnings = collect($checked['findings'])->pluck('message')->merge(
-                        collect($checked['understaffed'])->map(fn (array $shortage): string => $shortage['date'].': نوبة '.$shortage['shift'].' عددها '.$shortage['count'].' والحد الأدنى '.$shortage['minimum']),
+                        collect($checked['understaffed'])->map(fn (array $shortage): string => $shortage['group'].'، '.$shortage['date'].': نوبة '.$shortage['shift'].' عددها '.$shortage['count'].' والحد الأدنى '.$shortage['minimum']),
                     )->values();
 
-                    return $warnings->isEmpty()
-                        ? 'لا توجد تحذيرات في هذا الجدول.'
-                        : 'تحذيرات في الجدول ('.$warnings->count().'): '.$warnings->take(20)->implode(' | ');
+                    return 'يُعتمد جدول: '.$drafts->map(fn (RosterVersion $draft): string => $draft->roster->group->name)->implode('، ').'. '
+                        .($warnings->isEmpty()
+                            ? 'لا توجد تحذيرات.'
+                            : 'تحذيرات ('.$warnings->count().'): '.$warnings->take(20)->implode(' | '));
                 })
-                ->schema([
-                    Textarea::make('reason')
-                        ->label('سبب الاعتماد (مطلوب عند وجود تحذيرات)')
-                        ->maxLength(500),
-                ])
-                ->requiresConfirmation()
-                ->action(function (Roster $record, array $data): void {
-                    try {
-                        app(RosterApprover::class)->approve($record->latestVersion(), auth()->user(), $data['reason'] ?? null);
-                    } catch (ValidationException $exception) {
-                        Notification::make()->title('لم يُعتمد الجدول')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
-
-                        return;
-                    }
-
-                    Notification::make()->title('تم اعتماد الجدول')->success()->send();
-                }),
-            Action::make('approveAll')
-                ->label('اعتماد كل المجموعات')
-                ->color('success')
-                ->icon('heroicon-o-check-badge')
-                ->visible(fn (): bool => $this->allGroups && (auth()->user()?->can('rosters.approve') ?? false)
-                    && $this->shownDrafts()->count() > 1)
-                ->modalDescription(fn (): string => 'تُعتمد معاً: '.$this->shownDrafts()->map(fn (RosterVersion $draft): string => sprintf(
-                    '%s (%s إلى %s)',
-                    $draft->roster->group->name,
-                    $draft->roster->period_start->format('j/n'),
-                    $draft->roster->period_end->format('j/n'),
-                ))->implode('، ').'.')
                 ->schema([
                     Textarea::make('reason')
                         ->label('سبب الاعتماد (مطلوب عند وجود تحذيرات)')
@@ -246,24 +258,59 @@ class ViewRoster extends ViewRecord
                 ->requiresConfirmation()
                 ->action(function (array $data, Action $action): void {
                     try {
-                        app(RosterApprover::class)->approveAll($this->shownDrafts(), auth()->user(), $data['reason'] ?? null);
+                        app(RosterApprover::class)->approveAll($this->periodDrafts(), auth()->user(), $data['reason'] ?? null);
                     } catch (ValidationException $exception) {
-                        Notification::make()->title('لم تُعتمد الجداول')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
+                        Notification::make()->title('لم يُعتمد الجدول')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
 
                         $action->halt();
 
                         return;
                     }
 
-                    Notification::make()->title('تم اعتماد الجداول')->success()->send();
+                    Notification::make()->title('تم اعتماد الجدول')->success()->send();
+                }),
+            Action::make('updateNames')
+                ->label('تحديث الأسماء')
+                ->color('gray')
+                ->icon('heroicon-o-arrow-path')
+                ->visible(fn (): bool => (auth()->user()?->can('rosters.manage') ?? false) && $this->status() === 'draft')
+                ->action(function (): void {
+                    $roster = $this->getRecord();
+
+                    try {
+                        $result = app(RosterGenerator::class)->generateAll(
+                            CarbonImmutable::instance($roster->period_start),
+                            CarbonImmutable::instance($roster->period_end),
+                            auth()->user(),
+                        );
+                    } catch (ValidationException $exception) {
+                        Notification::make()->title('لم تُحدَّث الأسماء')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
+
+                        return;
+                    }
+
+                    // A group that already has its roster and needed nothing is not worth a line.
+                    $withRoster = $this->periodRosters()->map(fn (Roster $own): string => $own->group->name);
+                    $notes = collect($result['skipped'])
+                        ->reject(fn (string $reason, string $group): bool => $withRoster->contains($group))
+                        ->map(fn (string $reason, string $group): string => $group.': '.$reason)
+                        ->values();
+
+                    $changed = $result['added'] + $result['created'] > 0;
+
+                    Notification::make()
+                        ->title($changed ? 'تم تحديث الأسماء' : 'ما فيه أسماء ناقصة')
+                        ->body($notes->implode(' • '))
+                        ->status($changed ? 'success' : 'warning')
+                        ->send();
                 }),
             Action::make('callSigns')
                 ->label('توزيع النداءات')
                 ->color('gray')
                 ->icon('heroicon-o-signal')
-                ->visible(fn (): bool => (auth()->user()?->can('rosters.manage') ?? false) && $this->shownDrafts()->isNotEmpty())
+                ->visible(fn (): bool => (auth()->user()?->can('rosters.manage') ?? false) && $this->periodDrafts()->isNotEmpty())
                 ->requiresConfirmation()
-                ->modalDescription('تُوزَّع أسماء النداء من جديد على المسودات المعروضة. أي نداء غيّرته يدوياً في المسودة يُستبدل.')
+                ->modalDescription('تُوزَّع أسماء النداء من جديد على المسودات. أي نداء غيّرته يدوياً في المسودة يُستبدل.')
                 ->action(function (): void {
                     if (! CallSign::query()->where('is_active', true)->exists() && ! EmployeeCallSignPin::query()->where('enabled', true)->exists()) {
                         Notification::make()->title('لا توجد أسماء نداء')->body('أضفها من «أسماء النداء» ثم أعد المحاولة.')->warning()->send();
@@ -271,7 +318,7 @@ class ViewRoster extends ViewRecord
                         return;
                     }
 
-                    foreach ($this->shownDrafts() as $draft) {
+                    foreach ($this->periodDrafts() as $draft) {
                         app(CallSigns::class)->plan($draft);
                         app(AuditLogger::class)->record(action: 'call_sign.replan', subject: $draft);
                     }
@@ -281,15 +328,16 @@ class ViewRoster extends ViewRecord
             Action::make('deleteDraft')
                 ->label('حذف المسودة')
                 ->color('danger')
-                ->visible(fn (Roster $record): bool => (auth()->user()?->can('rosters.manage') ?? false)
-                    && $record->latestVersion() !== null
-                    && ! $record->latestVersion()->isApproved()
-                    && ! $record->versions()->where('status', RosterVersion::STATUS_APPROVED)->exists())
+                ->visible(fn (): bool => (auth()->user()?->can('rosters.manage') ?? false) && $this->deletableRosters()->isNotEmpty())
                 ->requiresConfirmation()
-                ->modalDescription('تُحذف المسودة ونوباتها نهائياً. الجدول الذي اعتُمد من قبل لا يُحذف.')
-                ->action(function (Roster $record): void {
+                ->modalDescription('تُحذف مسودات كل المجموعات لهذه الفترة ونوباتها نهائياً. الجداول التي اعتُمدت من قبل لا تُحذف.')
+                ->action(function (): void {
                     try {
-                        app(RosterVersioner::class)->deleteDraft($record, auth()->user());
+                        DB::transaction(function (): void {
+                            foreach ($this->deletableRosters() as $roster) {
+                                app(RosterVersioner::class)->deleteDraft($roster, auth()->user());
+                            }
+                        });
                     } catch (ValidationException $exception) {
                         Notification::make()->title('لم تُحذف المسودة')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
 
@@ -303,17 +351,21 @@ class ViewRoster extends ViewRecord
             Action::make('newVersion')
                 ->label('تعديل بنسخة جديدة')
                 ->color('warning')
-                ->visible(fn (Roster $record): bool => (auth()->user()?->can('rosters.manage') ?? false)
-                    && $record->latestVersion()?->isApproved() === true)
+                ->visible(fn (): bool => (auth()->user()?->can('rosters.manage') ?? false)
+                    && $this->periodVersions()->contains(fn (RosterVersion $version): bool => $version->isApproved()))
                 ->schema([
                     Textarea::make('reason')
                         ->label('سبب التعديل على الجدول المعتمد')
                         ->required()
                         ->maxLength(500),
                 ])
-                ->action(function (Roster $record, array $data): void {
+                ->action(function (array $data): void {
                     try {
-                        app(RosterVersioner::class)->newDraft($record, auth()->user(), $data['reason']);
+                        DB::transaction(function () use ($data): void {
+                            foreach ($this->periodVersions()->filter(fn (RosterVersion $version): bool => $version->isApproved()) as $version) {
+                                app(RosterVersioner::class)->newDraft($version->roster, auth()->user(), $data['reason']);
+                            }
+                        });
                     } catch (ValidationException $exception) {
                         Notification::make()->title('لم تُنشأ النسخة')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
 
@@ -325,15 +377,26 @@ class ViewRoster extends ViewRecord
             Action::make('diff')
                 ->label('مقارنة بالنسخة السابقة')
                 ->color('gray')
-                ->visible(fn (Roster $record): bool => $record->versions()->count() >= 2)
+                ->visible(fn (): bool => $this->revisedRosters()->isNotEmpty())
                 ->modalHeading('الفروق بين النسختين')
                 ->modalSubmitAction(false)
                 ->modalCancelActionLabel('إغلاق')
-                ->modalContent(function (Roster $record): View {
-                    $newer = $record->latestVersion();
-                    $older = $record->versions()->where('version_no', $newer->version_no - 1)->first();
+                ->modalContent(function (): View {
+                    $older = $newer = null;
+                    $changes = [];
 
-                    $changes = $older === null ? [] : app(RosterVersioner::class)->diff($older, $newer);
+                    foreach ($this->revisedRosters() as $roster) {
+                        $latest = $roster->latestVersion();
+                        $previous = $roster->versions()->where('version_no', $latest->version_no - 1)->first();
+
+                        if ($previous === null) {
+                            continue;
+                        }
+
+                        $older ??= $previous;
+                        $newer ??= $latest;
+                        $changes = [...$changes, ...app(RosterVersioner::class)->diff($previous, $latest)];
+                    }
 
                     $labels = ShiftType::query()->pluck('name', 'id')
                         ->mapWithKeys(fn (string $name, int $id): array => ['shift:'.$id => $name])
@@ -355,13 +418,13 @@ class ViewRoster extends ViewRecord
                 ->label('تصدير PDF')
                 ->color('gray')
                 ->action(fn (Roster $record) => response()->streamDownload(function () use ($record): void {
-                    echo app(RosterReportPdf::class)->render($record->latestVersion());
+                    echo app(RosterReportPdf::class)->render($record->latestVersion(), $this->wholePeriodVersions());
                 }, 'roster-'.$record->getKey().'.pdf', ['Content-Type' => 'application/pdf'])),
             Action::make('excel')
                 ->label('تصدير Excel')
                 ->color('gray')
                 ->action(fn (Roster $record) => Excel::download(
-                    new RosterExport($record->latestVersion(), app(RosterGrid::class)),
+                    new RosterExport($record->latestVersion(), app(RosterGrid::class), $this->wholePeriodVersions()),
                     'roster-'.$record->getKey().'.xlsx',
                 )),
             // Opened by clicks on the grid, so no header button is shown. A hidden action could not be mounted.
@@ -508,37 +571,99 @@ class ViewRoster extends ViewRecord
     }
 
     /**
-     * The versions on show by date, or null when this roster is shown alone.
+     * The versions on show by date: this roster's, and the other groups' beside it.
      *
-     * @return array<string, list<int>>|null
+     * @return array<string, list<int>>
      */
-    private function shownVersions(CarbonImmutable $from, CarbonImmutable $to): ?array
+    private function shownVersions(CarbonImmutable $from, CarbonImmutable $to): array
     {
-        return $this->allGroups ? app(RosterSelection::class)->alongside($this->getRecord(), $from, $to) : null;
+        return app(RosterSelection::class)->alongside($this->getRecord(), $from, $to);
     }
 
-    /**
-     * The drafts on show: this roster's, and with all groups those of the other groups in its period.
-     *
-     * @return Collection<int, RosterVersion>
-     */
-    private function shownDrafts(): Collection
+    /** @return array<string, list<int>> */
+    private function wholePeriodVersions(): array
     {
         $roster = $this->getRecord();
-        $versions = $this->shownVersions(
+
+        return $this->shownVersions(
             CarbonImmutable::instance($roster->period_start),
             CarbonImmutable::instance($roster->period_end),
         );
-        $ids = $versions === null
-            ? [$roster->latestVersion()?->getKey()]
-            : array_unique(array_merge(...array_values($versions)));
+    }
 
-        return RosterVersion::query()
-            ->whereKey(array_filter($ids))
-            ->where('status', RosterVersion::STATUS_DRAFT)
-            ->with('roster.group')
+    /**
+     * One roster for each group of this period, in the groups' order; this one stands for its own group.
+     *
+     * @return Collection<int, Roster>
+     */
+    private function periodRosters(): Collection
+    {
+        $record = $this->getRecord();
+
+        return $record->samePeriod()
+            ->with(['group', 'versions'])
             ->orderBy('id')
+            ->get()
+            ->groupBy('work_group_id')
+            ->map(fn (Collection $own): Roster => $own->firstWhere('id', $record->getKey()) ?? $own->last())
+            ->sortBy(fn (Roster $roster): string => $roster->group->name)
+            ->values();
+    }
+
+    /** @return Collection<int, RosterVersion> The newest version of each of them. */
+    private function periodVersions(): Collection
+    {
+        return $this->periodRosters()
+            ->map(function (Roster $roster): ?RosterVersion {
+                $latest = $roster->versions->sortBy('version_no')->last();
+
+                return $latest?->setRelation('roster', $roster);
+            })
+            ->filter()
+            ->values();
+    }
+
+    /** @return Collection<int, RosterVersion> */
+    private function periodDrafts(): Collection
+    {
+        return $this->periodVersions()->reject(fn (RosterVersion $version): bool => $version->isApproved())->values();
+    }
+
+    /** @return Collection<int, Roster> Every roster of the period that was never approved. */
+    private function deletableRosters(): Collection
+    {
+        return $this->getRecord()->samePeriod()
+            ->whereDoesntHave('versions', fn ($versions) => $versions->where('status', RosterVersion::STATUS_APPROVED))
             ->get();
+    }
+
+    /** @return Collection<int, Roster> The period's rosters that have more than one version. */
+    private function revisedRosters(): Collection
+    {
+        return $this->periodRosters()->filter(fn (Roster $roster): bool => $roster->versions->count() >= 2)->values();
+    }
+
+    /**
+     * The findings and shortages of several versions together.
+     *
+     * @param  Collection<int, RosterVersion>  $versions
+     * @return array{findings: list<array<string, mixed>>, understaffed: list<array<string, mixed>>}
+     */
+    private function checked(Collection $versions): array
+    {
+        $findings = [];
+        $understaffed = [];
+
+        foreach ($versions as $version) {
+            $checked = app(RosterChecker::class)->check($version);
+            $findings = [...$findings, ...$checked['findings']];
+            $understaffed = [...$understaffed, ...array_map(
+                fn (array $shortage): array => [...$shortage, 'group' => $version->roster->group->name],
+                $checked['understaffed'],
+            )];
+        }
+
+        return ['findings' => $findings, 'understaffed' => $understaffed];
     }
 
     /** The version on show that holds this person's shifts: a cover is arranged inside their own group's roster. */
@@ -551,7 +676,7 @@ class ViewRoster extends ViewRecord
             CarbonImmutable::instance($roster->period_end),
         );
 
-        if ($versions === null || $own?->entries()->where('employee_id', $employeeId)->exists()) {
+        if ($own?->entries()->where('employee_id', $employeeId)->exists()) {
             return $own;
         }
 
