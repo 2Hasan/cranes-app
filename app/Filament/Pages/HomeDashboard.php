@@ -25,7 +25,7 @@ class HomeDashboard extends Dashboard
             ...$this->group('يحتاج قرارك الآن', [ActionNeededOverview::class]),
             ...$this->group('الموظفون والنوبات', [WorkforceOverview::class]),
             ...$this->group('حالة الرافعات', [CraneStatsOverview::class]),
-            ...$this->group('مخزون الإطارات', [TireBalanceOverview::class]),
+            ...$this->group('مخزون المطاط', [TireBalanceOverview::class]),
         ]);
     }
 

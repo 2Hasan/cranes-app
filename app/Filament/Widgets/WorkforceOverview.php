@@ -55,10 +55,14 @@ class WorkforceOverview extends StatsOverviewWidget
 
         $availableNow = $memberIds->diff($onLeaveIds)->count();
 
-        $overtimeThisMonth = (float) CoverAssignment::query()
+        // A day of overtime is one person covering on one date, however many shifts.
+        $overtimeDays = CoverAssignment::query()
             ->approved()
-            ->whereBetween('work_date', [$today->startOfMonth()->toDateString(), $today->endOfMonth()->toDateString()])
-            ->sum('hours');
+            ->whereDate('work_date', '>=', $today->startOfMonth()->toDateString())
+            ->whereDate('work_date', '<=', $today->endOfMonth()->toDateString())
+            ->get(['employee_id', 'work_date'])
+            ->unique(fn (CoverAssignment $cover): string => $cover->employee_id.'|'.$cover->work_date->toDateString())
+            ->count();
 
         return [
             Stat::make('إجمالي الموظفين', Employee::query()->where('status', EmployeeStatus::Active)->count())
@@ -73,7 +77,7 @@ class WorkforceOverview extends StatsOverviewWidget
             Stat::make('في إجازة الآن', $onLeaveIds->unique()->count())
                 ->icon('heroicon-o-calendar-days')
                 ->url(LeaveCalendarPage::canAccess() ? LeaveCalendarPage::getUrl() : null),
-            Stat::make('ساعات العمل الإضافي هذا الشهر', number_format($overtimeThisMonth, 2))
+            Stat::make('أيام العمل الإضافي هذا الشهر', $overtimeDays)
                 ->icon('heroicon-o-clock'),
             ...$this->availablePerShift($date),
         ];

@@ -31,6 +31,19 @@
                 </button>
             </div>
 
+            @if ($this->hasOtherGroups())
+                <div class="inline-flex rounded-lg bg-gray-100 p-1 text-sm dark:bg-gray-800">
+                    <button type="button" wire:click="$set('allGroups', true)"
+                        class="rounded-md px-3 py-1.5 font-semibold {{ $allGroups ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-900 dark:text-white' : 'text-gray-500' }}">
+                        كل المجموعات
+                    </button>
+                    <button type="button" wire:click="$set('allGroups', false)"
+                        class="rounded-md px-3 py-1.5 font-semibold {{ $allGroups ? 'text-gray-500' : 'bg-white text-gray-900 shadow-sm dark:bg-gray-900 dark:text-white' }}">
+                        {{ $this->getRecord()->group->name }} فقط
+                    </button>
+                </div>
+            @endif
+
             @if ($gridMode !== 'matrix')
                 <select wire:model.live="dayDate" class="rounded-lg border-gray-300 text-sm dark:border-white/10 dark:bg-gray-900">
                     @foreach ($this->days() as $value => $label)

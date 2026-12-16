@@ -29,9 +29,12 @@ class CallSigns
 
     /**
      * Plans the signs of a draft version. Worked shifts keep the sign they used and the rotation continues
-     * after them. Entries that are not working (off, leave) get no sign.
+     * after them. Entries that are not working (off, leave) get no sign. With $onlyMissing, entries that
+     * already have a sign keep it and only the others get one.
+     *
+     * The signs rotate in the order of the group's sequence, or in their listed order when it has none.
      */
-    public function plan(RosterVersion $version): void
+    public function plan(RosterVersion $version, bool $onlyMissing = false): void
     {
         if ($version->isApproved()) {
             return;
@@ -39,13 +42,7 @@ class CallSigns
 
         $version->loadMissing('roster');
         $groupId = $version->roster->work_group_id;
-
-        $sequence = CallSignSequence::query()->where('work_group_id', $groupId)->with('items')->first();
-        $ids = $sequence?->items->pluck('call_sign_id')->values()->all() ?? [];
-
-        if ($ids === []) {
-            return;
-        }
+        $ids = $this->rotation($groupId);
 
         $entries = RosterEntry::query()
             ->where('roster_version_id', $version->getKey())
@@ -65,10 +62,26 @@ class CallSigns
         $cursor = [];
         $busy = [];
 
+        if ($onlyMissing) {
+            foreach ($entries->whereNotNull('call_sign_id') as $entry) {
+                $this->occupy($busy, $entry->call_sign_id, [CarbonImmutable::instance($entry->starts_at), CarbonImmutable::instance($entry->ends_at)]);
+            }
+        }
+
         foreach ($entries as $entry) {
             $key = $perEmployee ? $entry->employee_id : $groupId;
             $dateKey = $entry->employee_id.'|'.$entry->work_date->toDateString();
             $window = [CarbonImmutable::instance($entry->starts_at), CarbonImmutable::instance($entry->ends_at)];
+
+            if ($onlyMissing && $entry->call_sign_id !== null) {
+                $position = array_search($entry->call_sign_id, $ids, true);
+
+                if ($position !== false) {
+                    $cursor[$key] = $position;
+                }
+
+                continue;
+            }
 
             if (! array_key_exists($key, $cursor)) {
                 $cursor[$key] = $this->lastIndex($groupId, $ids, $perEmployee ? $entry->employee_id : null);
@@ -94,6 +107,10 @@ class CallSigns
                 continue;
             }
 
+            if ($ids === []) {
+                continue;
+            }
+
             // Walks the rotation to the next sign that is free at that time. When every sign clashes
             // (more shifts than signs at once), the rotation's next sign is used and the clash is left visible.
             $tries = count($ids);
@@ -108,6 +125,21 @@ class CallSigns
             $this->occupy($busy, $candidate, $window);
             $entry->update(['call_sign_id' => $candidate]);
         }
+    }
+
+    /**
+     * The sign ids in the order they rotate for a group.
+     *
+     * @return list<int>
+     */
+    private function rotation(int $groupId): array
+    {
+        $sequence = CallSignSequence::query()->where('work_group_id', $groupId)->with('items')->first();
+        $ids = $sequence?->items->pluck('call_sign_id')->values()->all() ?? [];
+
+        return $ids !== []
+            ? $ids
+            : CallSign::query()->where('is_active', true)->orderBy('sort_order')->orderBy('id')->pluck('id')->all();
     }
 
     /**

@@ -23,6 +23,7 @@ class RosterEditor
         private RestRuleEngine $rules,
         private RosterChecker $checker,
         private AuditLogger $audit,
+        private CallSigns $callSigns,
     ) {}
 
     public function setShift(RosterEntry $entry, ?ShiftType $shift, ?string $reason = null): RosterEntry
@@ -174,6 +175,9 @@ class RosterEditor
             }
 
             foreach ($versions as $version) {
+                // Someone moved from rest onto a shift has no sign yet.
+                $this->callSigns->plan($version, onlyMissing: true);
+
                 if ($findings !== []) {
                     $this->audit->record(
                         action: 'roster.rest_override',

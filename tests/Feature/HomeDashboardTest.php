@@ -31,7 +31,7 @@ class HomeDashboardTest extends TestCase
                 'الموظفون والنوبات',
                 'حالة الرافعات',
             ])
-            ->assertDontSee('مخزون الإطارات');
+            ->assertDontSee('مخزون المطاط');
     }
 
     public function test_a_group_is_hidden_from_a_user_who_cannot_see_its_figures(): void

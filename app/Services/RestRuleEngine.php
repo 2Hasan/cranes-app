@@ -38,6 +38,9 @@ class RestRuleEngine
 
         foreach ($shifts as $shift) {
             $shiftDate = $shift['date'];
+            $isNextDay = $previousDate !== null && $previousDate->addDay()->toDateString() === $shiftDate;
+            // A transition is direct when no day without work lies between the two shifts.
+            $isDirect = $isNextDay || $previousDate?->toDateString() === $shiftDate;
 
             if ($previous !== null) {
                 $gapHours = $previous['end']->diffInMinutes($shift['start'], false) / 60;
@@ -52,7 +55,7 @@ class RestRuleEngine
                 }
 
                 foreach ($forbidden as $rule) {
-                    if (($rule['from'] ?? null) === $previous['code'] && ($rule['to'] ?? null) === $shift['code']) {
+                    if ($isDirect && ($rule['from'] ?? null) === $previous['code'] && ($rule['to'] ?? null) === $shift['code']) {
                         $findings[] = [
                             'type' => 'forbidden_transition',
                             'severity' => self::SEVERITY_BLOCK,
@@ -63,7 +66,6 @@ class RestRuleEngine
                 }
             }
 
-            $isNextDay = $previousDate !== null && $previousDate->addDay()->toDateString() === $shiftDate;
             $consecutive = $isNextDay ? $consecutive + 1 : 1;
 
             if ($consecutive > $maxConsecutive) {

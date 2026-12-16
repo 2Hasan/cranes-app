@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\LeaveRequest;
-use App\Models\Roster;
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
 use App\Models\ShiftType;
@@ -15,6 +14,8 @@ use Illuminate\Support\Collection;
  */
 class DailySheet
 {
+    public function __construct(private RosterSelection $selection) {}
+
     /**
      * The sheet of one day. Only published schedules are on it; with $editing it shows the newest version of each
      * roster instead, drafts included, so the page can change them.
@@ -29,7 +30,7 @@ class DailySheet
     public function build(CarbonImmutable $day, bool $editing = false): array
     {
         $date = $day->toDateString();
-        $versionIds = $editing ? $this->newestVersionIds($day) : RosterVersion::publishedIds();
+        $versionIds = $editing ? $this->selection->newest($day, $day)[$date] : RosterVersion::publishedIds();
 
         $entries = RosterEntry::query()
             ->whereDate('work_date', $date)
@@ -110,45 +111,12 @@ class DailySheet
      */
     public function drafts(CarbonImmutable $from, CarbonImmutable $to): Collection
     {
-        $versionIds = [];
-
-        for ($day = $from; $day->lte($to); $day = $day->addDay()) {
-            $versionIds = [...$versionIds, ...$this->newestVersionIds($day)];
-        }
-
         return RosterVersion::query()
-            ->whereKey(array_unique($versionIds))
+            ->whereKey(array_unique(array_merge(...array_values($this->selection->newest($from, $to)))))
             ->where('status', RosterVersion::STATUS_DRAFT)
             ->with('roster.group')
             ->orderBy('id')
             ->get();
-    }
-
-    /**
-     * The newest version of each roster that covers the day. A group with a published roster for the day is edited
-     * there, and its other drafts for the same day are left out; a group with none is edited in its newest draft.
-     *
-     * @return list<int>
-     */
-    private function newestVersionIds(CarbonImmutable $day): array
-    {
-        $isPublished = fn (Roster $roster): bool => $roster->versions
-            ->contains(fn (RosterVersion $version): bool => $version->isApproved());
-
-        return Roster::query()
-            ->whereDate('period_start', '<=', $day->toDateString())
-            ->whereDate('period_end', '>=', $day->toDateString())
-            ->whereHas('versions')
-            ->with('versions')
-            ->orderBy('id')
-            ->get()
-            ->groupBy('work_group_id')
-            ->flatMap(fn (Collection $rosters): Collection => $rosters->contains($isPublished)
-                ? $rosters->filter($isPublished)
-                : $rosters->take(-1))
-            ->map(fn (Roster $roster): int => $roster->versions->sortBy('version_no')->last()->getKey())
-            ->values()
-            ->all();
     }
 
     /**

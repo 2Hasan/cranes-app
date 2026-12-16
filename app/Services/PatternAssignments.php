@@ -75,13 +75,18 @@ class PatternAssignments
         $this->refusePast($startsOn);
 
         return DB::transaction(function () use ($group, $version, $anchor, $startsOn, $by, $reason): GroupPattern {
-            $assignment = GroupPattern::query()->create([
-                'work_group_id' => $group->getKey(),
+            // A group has one assignment per start date, so assigning again from the same date corrects it.
+            $assignment = GroupPattern::query()
+                ->where('work_group_id', $group->getKey())
+                ->whereDate('starts_on', $startsOn->toDateString())
+                ->first()
+                ?? new GroupPattern(['work_group_id' => $group->getKey(), 'starts_on' => $startsOn->toDateString()]);
+
+            $assignment->fill([
                 'pattern_version_id' => $version->getKey(),
                 'anchor_date' => $anchor->toDateString(),
-                'starts_on' => $startsOn->toDateString(),
                 'created_by' => $by?->getKey(),
-            ]);
+            ])->save();
 
             $this->audit->record(action: 'group.pattern', subject: $group, after: [
                 'pattern_version' => $version->getKey(),

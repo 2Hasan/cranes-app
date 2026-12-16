@@ -4,12 +4,25 @@
             <tr>
                 <th class="sticky right-0 z-10 bg-white px-2 py-1 text-right dark:bg-gray-900">الموظف</th>
                 @foreach ($grid['dates'] as $date)
-                    <th class="px-1 py-1 text-center text-xs font-normal text-gray-500" dir="ltr">{{ \Carbon\CarbonImmutable::parse($date)->format('d') }}</th>
+                    <th class="px-1 py-1 text-center text-xs font-normal text-gray-500">
+                        <span class="block">{{ \Carbon\CarbonImmutable::parse($date)->locale('ar')->translatedFormat('l') }}</span>
+                        <span class="block" dir="ltr">{{ \Carbon\CarbonImmutable::parse($date)->format('j/n') }}</span>
+                    </th>
                 @endforeach
             </tr>
         </thead>
         <tbody>
+            @php($shownGroup = null)
             @forelse ($grid['rows'] as $row)
+                @if ($row['group'] !== $shownGroup)
+                    @php($shownGroup = $row['group'])
+                    <tr class="font-bold">
+                        <td class="sticky right-0 z-10 whitespace-nowrap rounded-md bg-gray-200 px-2 py-1 dark:bg-gray-800">{{ $grid['groupNames'][$shownGroup] }}</td>
+                        @foreach ($grid['summaries'][$shownGroup] as $summary)
+                            <td class="whitespace-nowrap rounded-md bg-gray-200 px-2 py-1 text-center text-xs dark:bg-gray-800">{{ $summary }}</td>
+                        @endforeach
+                    </tr>
+                @endif
                 <tr>
                     <td class="sticky right-0 z-10 whitespace-nowrap bg-white px-2 py-1 dark:bg-gray-900">
                         <button type="button" wire:click="suggestFor({{ $row['employee_id'] }})" class="font-semibold hover:underline">{{ $row['name'] }}</button>

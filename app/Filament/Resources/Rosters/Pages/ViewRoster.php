@@ -5,18 +5,23 @@ namespace App\Filament\Resources\Rosters\Pages;
 use App\Exports\RosterExport;
 use App\Filament\Concerns\SwapsRosterEntries;
 use App\Filament\Resources\Rosters\RosterResource;
+use App\Models\CallSign;
 use App\Models\Employee;
+use App\Models\EmployeeCallSignPin;
 use App\Models\LeaveType;
 use App\Models\Roster;
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
 use App\Models\ShiftType;
+use App\Services\AuditLogger;
+use App\Services\CallSigns;
 use App\Services\LeaveRequests;
 use App\Services\RosterApprover;
 use App\Services\RosterChecker;
 use App\Services\RosterEditor;
 use App\Services\RosterGrid;
 use App\Services\RosterReportPdf;
+use App\Services\RosterSelection;
 use App\Services\RosterSuggester;
 use App\Services\RosterVersioner;
 use Carbon\CarbonImmutable;
@@ -29,6 +34,7 @@ use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Schemas\Components\Utilities\Get;
 use Illuminate\Contracts\View\View;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -49,6 +55,9 @@ class ViewRoster extends ViewRecord
 
     /** The day the day view shows, as Y-m-d; empty means the first day of the period. */
     public string $dayDate = '';
+
+    /** Whether the other groups' rosters are shown beside this one. */
+    public bool $allGroups = true;
 
     protected function swapRefusal(): ?string
     {
@@ -91,14 +100,31 @@ class ViewRoster extends ViewRecord
         $this->mountAction('suggestCover', ['employee' => $employeeId]);
     }
 
-    /** @return array{dates: list<string>, rows: list<array<string, mixed>>} */
+    /** Whether another group has a roster inside this period, so there is something to show beside this one. */
+    public function hasOtherGroups(): bool
+    {
+        $roster = $this->getRecord();
+
+        return Roster::query()
+            ->where('work_group_id', '!=', $roster->work_group_id)
+            ->whereDate('period_start', '<=', $roster->period_end->toDateString())
+            ->whereDate('period_end', '>=', $roster->period_start->toDateString())
+            ->whereHas('versions')
+            ->exists();
+    }
+
+    /** @return array{dates: list<string>, rows: list<array<string, mixed>>, summaries: array<string, list<string>>, groupNames: array<string, string>} */
     public function grid(): array
     {
-        $version = $this->getRecord()->latestVersion();
+        $roster = $this->getRecord();
+        $version = $roster->latestVersion();
 
         return $version === null
-            ? ['dates' => [], 'rows' => []]
-            : app(RosterGrid::class)->interactive($version);
+            ? ['dates' => [], 'rows' => [], 'summaries' => [], 'groupNames' => []]
+            : app(RosterGrid::class)->interactive($version, $this->shownVersions(
+                CarbonImmutable::instance($roster->period_start),
+                CarbonImmutable::instance($roster->period_end),
+            ));
     }
 
     /** @return array<string, string> */
@@ -107,15 +133,15 @@ class ViewRoster extends ViewRecord
         return $this->dateOptions();
     }
 
-    /** @return array{date: string, group: string, shifts: list<string>, lines: list<list<array<string, mixed>|null>>} */
+    /** @return array{date: string, groups: list<string>, shifts: list<string>, lines: list<list<array<string, mixed>|null>>, rest: list<array{label: string, groups: string}>} */
     public function dayGrid(): array
     {
         $version = $this->getRecord()->latestVersion();
         $day = $this->selectedDay();
 
         return $version === null
-            ? ['date' => $day->toDateString(), 'group' => '', 'shifts' => [], 'lines' => []]
-            : app(RosterGrid::class)->day($version, $day);
+            ? ['date' => $day->toDateString(), 'groups' => [], 'shifts' => [], 'lines' => [], 'rest' => []]
+            : app(RosterGrid::class)->day($version, $day, $this->shownVersions($day, $day));
     }
 
     /**
@@ -131,7 +157,7 @@ class ViewRoster extends ViewRecord
         return [
             'from' => $from->toDateString(),
             'to' => $to->toDateString(),
-            'days' => $version === null ? [] : app(RosterGrid::class)->week($version, $from, $to),
+            'days' => $version === null ? [] : app(RosterGrid::class)->week($version, $from, $to, $this->shownVersions($from, $to)),
         ];
     }
 
@@ -199,6 +225,58 @@ class ViewRoster extends ViewRecord
                     }
 
                     Notification::make()->title('تم اعتماد الجدول')->success()->send();
+                }),
+            Action::make('approveAll')
+                ->label('اعتماد كل المجموعات')
+                ->color('success')
+                ->icon('heroicon-o-check-badge')
+                ->visible(fn (): bool => $this->allGroups && (auth()->user()?->can('rosters.approve') ?? false)
+                    && $this->shownDrafts()->count() > 1)
+                ->modalDescription(fn (): string => 'تُعتمد معاً: '.$this->shownDrafts()->map(fn (RosterVersion $draft): string => sprintf(
+                    '%s (%s إلى %s)',
+                    $draft->roster->group->name,
+                    $draft->roster->period_start->format('j/n'),
+                    $draft->roster->period_end->format('j/n'),
+                ))->implode('، ').'.')
+                ->schema([
+                    Textarea::make('reason')
+                        ->label('سبب الاعتماد (مطلوب عند وجود تحذيرات)')
+                        ->maxLength(500),
+                ])
+                ->requiresConfirmation()
+                ->action(function (array $data, Action $action): void {
+                    try {
+                        app(RosterApprover::class)->approveAll($this->shownDrafts(), auth()->user(), $data['reason'] ?? null);
+                    } catch (ValidationException $exception) {
+                        Notification::make()->title('لم تُعتمد الجداول')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
+
+                        $action->halt();
+
+                        return;
+                    }
+
+                    Notification::make()->title('تم اعتماد الجداول')->success()->send();
+                }),
+            Action::make('callSigns')
+                ->label('توزيع النداءات')
+                ->color('gray')
+                ->icon('heroicon-o-signal')
+                ->visible(fn (): bool => (auth()->user()?->can('rosters.manage') ?? false) && $this->shownDrafts()->isNotEmpty())
+                ->requiresConfirmation()
+                ->modalDescription('تُوزَّع أسماء النداء من جديد على المسودات المعروضة. أي نداء غيّرته يدوياً في المسودة يُستبدل.')
+                ->action(function (): void {
+                    if (! CallSign::query()->where('is_active', true)->exists() && ! EmployeeCallSignPin::query()->where('enabled', true)->exists()) {
+                        Notification::make()->title('لا توجد أسماء نداء')->body('أضفها من «أسماء النداء» ثم أعد المحاولة.')->warning()->send();
+
+                        return;
+                    }
+
+                    foreach ($this->shownDrafts() as $draft) {
+                        app(CallSigns::class)->plan($draft);
+                        app(AuditLogger::class)->record(action: 'call_sign.replan', subject: $draft);
+                    }
+
+                    Notification::make()->title('تم توزيع النداءات')->success()->send();
                 }),
             Action::make('deleteDraft')
                 ->label('حذف المسودة')
@@ -370,7 +448,7 @@ class ViewRoster extends ViewRecord
                 ->modalHeading('اقتراح بديل للنوبة')
                 ->modalSubmitActionLabel('تعيين البديل')
                 ->fillForm(function (array $arguments): array {
-                    $version = $this->getRecord()->latestVersion();
+                    $version = $this->versionOf((int) $arguments['employee']);
 
                     $first = RosterEntry::query()
                         ->where('roster_version_id', $version->getKey())
@@ -429,6 +507,61 @@ class ViewRoster extends ViewRecord
         ];
     }
 
+    /**
+     * The versions on show by date, or null when this roster is shown alone.
+     *
+     * @return array<string, list<int>>|null
+     */
+    private function shownVersions(CarbonImmutable $from, CarbonImmutable $to): ?array
+    {
+        return $this->allGroups ? app(RosterSelection::class)->alongside($this->getRecord(), $from, $to) : null;
+    }
+
+    /**
+     * The drafts on show: this roster's, and with all groups those of the other groups in its period.
+     *
+     * @return Collection<int, RosterVersion>
+     */
+    private function shownDrafts(): Collection
+    {
+        $roster = $this->getRecord();
+        $versions = $this->shownVersions(
+            CarbonImmutable::instance($roster->period_start),
+            CarbonImmutable::instance($roster->period_end),
+        );
+        $ids = $versions === null
+            ? [$roster->latestVersion()?->getKey()]
+            : array_unique(array_merge(...array_values($versions)));
+
+        return RosterVersion::query()
+            ->whereKey(array_filter($ids))
+            ->where('status', RosterVersion::STATUS_DRAFT)
+            ->with('roster.group')
+            ->orderBy('id')
+            ->get();
+    }
+
+    /** The version on show that holds this person's shifts: a cover is arranged inside their own group's roster. */
+    private function versionOf(int $employeeId): ?RosterVersion
+    {
+        $roster = $this->getRecord();
+        $own = $roster->latestVersion();
+        $versions = $this->shownVersions(
+            CarbonImmutable::instance($roster->period_start),
+            CarbonImmutable::instance($roster->period_end),
+        );
+
+        if ($versions === null || $own?->entries()->where('employee_id', $employeeId)->exists()) {
+            return $own;
+        }
+
+        return RosterVersion::query()
+            ->whereKey(array_unique(array_merge(...array_values($versions))))
+            ->whereHas('entries', fn ($entries) => $entries->where('employee_id', $employeeId))
+            ->latest('id')
+            ->first() ?? $own;
+    }
+
     /** The day the day view shows: the picked day when it is in the period, otherwise the first day. */
     private function selectedDay(): CarbonImmutable
     {
@@ -460,7 +593,7 @@ class ViewRoster extends ViewRecord
         $options = [];
 
         for ($day = CarbonImmutable::instance($roster->period_start); $day->lte($roster->period_end); $day = $day->addDay()) {
-            $options[$day->toDateString()] = $day->format('Y-m-d');
+            $options[$day->toDateString()] = $day->locale('ar')->translatedFormat('l').' '.$day->format('j/n/Y');
         }
 
         return $options;
@@ -477,7 +610,7 @@ class ViewRoster extends ViewRecord
             return [];
         }
 
-        $version = $this->getRecord()->latestVersion();
+        $version = $this->versionOf($employeeId);
 
         return app(RosterSuggester::class)
             ->candidates($version, CarbonImmutable::parse($date), $employeeId)

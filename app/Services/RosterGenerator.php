@@ -6,6 +6,7 @@ use App\Enums\EmployeeStatus;
 use App\Models\EmployeeGroupAssignment;
 use App\Models\EmployeePatternOverride;
 use App\Models\GroupPattern;
+use App\Models\PatternStep;
 use App\Models\Roster;
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
@@ -31,13 +32,7 @@ class RosterGenerator
 
     public function generate(WorkGroup $group, CarbonImmutable $from, CarbonImmutable $to, ?User $by = null): Roster
     {
-        if ($to->lt($from)) {
-            throw ValidationException::withMessages(['period_end' => 'تاريخ النهاية قبل تاريخ البداية.']);
-        }
-
-        if ($from->diffInDays($to) + 1 > self::MAX_DAYS) {
-            throw ValidationException::withMessages(['period_end' => 'الفترة أطول من '.self::MAX_DAYS.' يوماً.']);
-        }
+        $this->refuseBadPeriod($from, $to);
 
         $approvedOverlap = Roster::query()
             ->where('work_group_id', $group->getKey())
@@ -52,24 +47,9 @@ class RosterGenerator
             ]);
         }
 
-        $groupPatterns = GroupPattern::query()
-            ->where('work_group_id', $group->getKey())
-            ->with('version.steps.shiftType')
-            ->orderBy('starts_on')
-            ->get();
+        $shifts = $this->plannedShifts($group, $from, $to);
 
-        if ($groupPatterns->isEmpty()) {
-            throw ValidationException::withMessages(['work_group_id' => 'لا يوجد نمط دوام لهذه المجموعة.']);
-        }
-
-        $assignments = EmployeeGroupAssignment::query()
-            ->where('work_group_id', $group->getKey())
-            ->whereDate('starts_on', '<=', $to->toDateString())
-            ->where(fn ($open) => $open->whereNull('ends_on')->orWhereDate('ends_on', '>=', $from->toDateString()))
-            ->with('employee')
-            ->get();
-
-        return DB::transaction(function () use ($group, $from, $to, $by, $groupPatterns, $assignments): Roster {
+        return DB::transaction(function () use ($group, $from, $to, $by, $shifts): Roster {
             $roster = Roster::query()->create([
                 'work_group_id' => $group->getKey(),
                 'period_start' => $from->toDateString(),
@@ -84,34 +64,7 @@ class RosterGenerator
                 'created_by' => $by?->getKey(),
             ]);
 
-            $rows = [];
-
-            foreach ($assignments as $assignment) {
-                if ($assignment->employee->status !== EmployeeStatus::Active) {
-                    continue;
-                }
-
-                $overrides = EmployeePatternOverride::query()
-                    ->where('employee_id', $assignment->employee_id)
-                    ->with('version.steps.shiftType')
-                    ->get();
-
-                $start = CarbonImmutable::instance($assignment->starts_on)->max($from);
-                $end = $assignment->ends_on !== null
-                    ? CarbonImmutable::instance($assignment->ends_on)->min($to)
-                    : $to;
-
-                for ($day = $start; $day->lte($end); $day = $day->addDay()) {
-                    $cycle = $this->resolver->cycleOn($day, $groupPatterns, $overrides);
-                    $step = $cycle === null ? null : $this->resolver->stepOn($day, $cycle);
-
-                    if ($step === null) {
-                        continue;
-                    }
-
-                    $rows[] = $this->row($version, $assignment->employee_id, $day, $step);
-                }
-            }
+            $rows = array_map(fn (array $shift): array => $this->row($version, ...$shift), $shifts);
 
             foreach (array_chunk($rows, self::CHUNK_SIZE) as $chunk) {
                 RosterEntry::query()->insert($chunk);
@@ -127,6 +80,81 @@ class RosterGenerator
 
             return $roster;
         });
+    }
+
+    /**
+     * Builds a draft for every active group. A group that cannot have one is left out with the reason, and the rest
+     * are still made. A group that already has a roster for exactly this period keeps it.
+     *
+     * @return array{rosters: list<Roster>, created: int, skipped: array<string, string>}
+     */
+    public function generateAll(CarbonImmutable $from, CarbonImmutable $to, ?User $by = null, bool $fillMissing = false): array
+    {
+        $this->refuseBadPeriod($from, $to);
+
+        $rosters = [];
+        $skipped = [];
+        $created = 0;
+
+        foreach (WorkGroup::query()->where('is_active', true)->orderBy('name')->get() as $group) {
+            $existing = $fillMissing ? null : Roster::query()
+                ->where('work_group_id', $group->getKey())
+                ->whereDate('period_start', $from->toDateString())
+                ->whereDate('period_end', $to->toDateString())
+                ->latest('id')
+                ->first();
+
+            if ($existing !== null) {
+                $rosters[] = $existing;
+                $skipped[$group->name] = 'لها جدول لنفس الفترة، ولم يتغير.';
+
+                continue;
+            }
+
+            try {
+                // Among all groups, one that would get an empty roster is left out and named.
+                if ($this->plannedShifts($group, $from, $to) === []) {
+                    $skipped[$group->name] = 'لا أسماء في هذه الفترة. تأكد أن للمجموعة أعضاء، وأن انضمامهم وتاريخ سريان نمطها ليسا بعد الفترة.';
+
+                    continue;
+                }
+
+                $made = $fillMissing
+                    ? $this->fillMissing($group, $from, $to, $by)
+                    : [$this->generate($group, $from, $to, $by)];
+            } catch (ValidationException $exception) {
+                $skipped[$group->name] = collect($exception->errors())->flatten()->implode(' ');
+
+                continue;
+            }
+
+            $rosters = [...$rosters, ...$made];
+            $created += count($made);
+        }
+
+        return ['rosters' => $rosters, 'created' => $created, 'skipped' => $skipped];
+    }
+
+    /**
+     * The days of the roster's period that have nobody on them at all, because members or the pattern start later.
+     *
+     * @return list<string>
+     */
+    public function blankDays(Roster $roster): array
+    {
+        $covered = $roster->latestVersion()->entries()->get(['work_date'])
+            ->map(fn (RosterEntry $entry): string => $entry->work_date->toDateString())
+            ->flip();
+
+        $blank = [];
+
+        for ($day = CarbonImmutable::instance($roster->period_start); $day->lte($roster->period_end); $day = $day->addDay()) {
+            if (! $covered->has($day->toDateString())) {
+                $blank[] = $day->toDateString();
+            }
+        }
+
+        return $blank;
     }
 
     /**
@@ -196,10 +224,75 @@ class RosterGenerator
         });
     }
 
+    private function refuseBadPeriod(CarbonImmutable $from, CarbonImmutable $to): void
+    {
+        if ($to->lt($from)) {
+            throw ValidationException::withMessages(['period_end' => 'تاريخ النهاية قبل تاريخ البداية.']);
+        }
+
+        if ($from->diffInDays($to) + 1 > self::MAX_DAYS) {
+            throw ValidationException::withMessages(['period_end' => 'الفترة أطول من '.self::MAX_DAYS.' يوماً.']);
+        }
+    }
+
+    /**
+     * Who is on which step of a pattern, for every active member and day of the period.
+     *
+     * @return list<array{0: int, 1: CarbonImmutable, 2: PatternStep}>
+     */
+    private function plannedShifts(WorkGroup $group, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        $groupPatterns = GroupPattern::query()
+            ->where('work_group_id', $group->getKey())
+            ->with('version.steps.shiftType')
+            ->orderBy('starts_on')
+            ->get();
+
+        if ($groupPatterns->isEmpty()) {
+            throw ValidationException::withMessages(['work_group_id' => 'لا يوجد نمط دوام لهذه المجموعة.']);
+        }
+
+        $assignments = EmployeeGroupAssignment::query()
+            ->where('work_group_id', $group->getKey())
+            ->whereDate('starts_on', '<=', $to->toDateString())
+            ->where(fn ($open) => $open->whereNull('ends_on')->orWhereDate('ends_on', '>=', $from->toDateString()))
+            ->with('employee')
+            ->get();
+
+        $shifts = [];
+
+        foreach ($assignments as $assignment) {
+            if ($assignment->employee->status !== EmployeeStatus::Active) {
+                continue;
+            }
+
+            $overrides = EmployeePatternOverride::query()
+                ->where('employee_id', $assignment->employee_id)
+                ->with('version.steps.shiftType')
+                ->get();
+
+            $start = CarbonImmutable::instance($assignment->starts_on)->max($from);
+            $end = $assignment->ends_on !== null
+                ? CarbonImmutable::instance($assignment->ends_on)->min($to)
+                : $to;
+
+            for ($day = $start; $day->lte($end); $day = $day->addDay()) {
+                $cycle = $this->resolver->cycleOn($day, $groupPatterns, $overrides);
+                $step = $cycle === null ? null : $this->resolver->stepOn($day, $cycle);
+
+                if ($step !== null) {
+                    $shifts[] = [$assignment->employee_id, $day, $step];
+                }
+            }
+        }
+
+        return $shifts;
+    }
+
     /**
      * @return array<string, mixed>
      */
-    private function row(RosterVersion $version, int $employeeId, CarbonImmutable $day, $step): array
+    private function row(RosterVersion $version, int $employeeId, CarbonImmutable $day, PatternStep $step): array
     {
         $now = now();
 
