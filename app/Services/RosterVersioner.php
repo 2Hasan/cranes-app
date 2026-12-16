@@ -17,7 +17,25 @@ class RosterVersioner
 {
     private const CHUNK_SIZE = 500;
 
+    /** Starts the state diff() gives a day off under its own name, such as the pattern's «إجازة». */
+    private const NAMED_OFF = 'off:named:';
+
     public function __construct(private AuditLogger $audit) {}
+
+    /**
+     * The words for the named days off among some changes, to add to the words for the other states.
+     *
+     * @param  list<array{employee_id: int, date: string, before: ?string, after: ?string}>  $changes
+     * @return array<string, string>
+     */
+    public static function namedOffLabels(array $changes): array
+    {
+        return collect($changes)
+            ->flatMap(fn (array $change): array => [$change['before'], $change['after']])
+            ->filter(fn (?string $state): bool => str_starts_with((string) $state, self::NAMED_OFF))
+            ->mapWithKeys(fn (string $state): array => [$state => substr($state, strlen(self::NAMED_OFF))])
+            ->all();
+    }
 
     /**
      * Starts a new draft from the latest approved version, copying every entry. Returns the draft.
@@ -173,10 +191,13 @@ class RosterVersioner
      */
     public function diff(RosterVersion $older, RosterVersion $newer): array
     {
-        // A leave or an absence keeps its planned shift on the entry, so the status decides, not the shift.
-        $describe = fn (RosterEntry $entry): string => $entry->isWorking()
-            ? 'shift:'.$entry->shift_type_id
-            : 'off:'.$entry->status;
+        // A leave or an absence keeps its planned shift on the entry, so the status decides, not the shift. A day off
+        // under another name than rest is a change of its own.
+        $describe = fn (RosterEntry $entry): string => match (true) {
+            $entry->isWorking() => 'shift:'.$entry->shift_type_id,
+            $entry->status === RosterEntry::STATUS_OFF && ($entry->off_label ?? 'راحة') !== 'راحة' => self::NAMED_OFF.$entry->off_label,
+            default => 'off:'.$entry->status,
+        };
 
         $before = RosterEntry::query()->where('roster_version_id', $older->getKey())->with('employee')->get()
             ->keyBy(fn (RosterEntry $entry): string => $entry->employee_id.'|'.$entry->work_date->toDateString());

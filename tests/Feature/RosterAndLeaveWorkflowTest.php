@@ -324,7 +324,7 @@ class RosterAndLeaveWorkflowTest extends TestCase
         $this->assertSame('مصححة', $new->note);
     }
 
-    public function test_the_day_view_lays_a_day_out_by_shift_with_the_leave_under_the_first(): void
+    public function test_the_day_view_lays_a_day_out_by_shift_with_the_leave_under_the_shifts(): void
     {
         [$roster, $employees] = $this->rosterFor([['shift_type_id' => $this->day->getKey(), 'off_label' => null]], 2);
 
@@ -332,16 +332,13 @@ class RosterAndLeaveWorkflowTest extends TestCase
 
         $day = app(RosterGrid::class)->day($roster->latestVersion(), CarbonImmutable::parse(self::START));
 
-        $cells = collect($day['lines'])->flatten(1)->filter()->values();
-        $leave = $cells->firstWhere('status', RosterEntry::STATUS_LEAVE);
+        $onShifts = collect($day['lines'])->flatten(1)->filter()->values();
+        $onLeave = collect($day['away'])->firstWhere('label', 'إجازة')['people'];
 
         $this->assertContains($this->day->name, $day['shifts']);
-        $this->assertEqualsCanonicalizing(
-            [$employees[0]->getKey(), $employees[1]->getKey()],
-            $cells->pluck('employee_id')->all(),
-        );
-        $this->assertSame('إجازة', $leave['code']);
-        $this->assertSame($leave['entry_id'], collect($day['lines'])->pluck(0)->filter()->last()['entry_id']);
+        $this->assertSame([$employees[0]->getKey()], $onShifts->pluck('employee_id')->all());
+        $this->assertSame([$employees[1]->getKey()], array_column($onLeave, 'employee_id'));
+        $this->assertSame('معتمدة', $onLeave[0]['code']);
     }
 
     public function test_the_roster_page_opens_the_day_view_and_can_show_the_whole_grid(): void
@@ -370,9 +367,7 @@ class RosterAndLeaveWorkflowTest extends TestCase
         $this->assertSame('2027-01-04', $week[0]['date']);
         $this->assertSame('2027-01-10', $week[6]['date']);
 
-        $leavesPerDay = collect($week)->map(fn (array $day): int => collect($day['lines'])->flatten(1)
-            ->filter(fn (?array $cell): bool => $cell !== null && $cell['status'] === RosterEntry::STATUS_LEAVE)
-            ->count());
+        $leavesPerDay = collect($week)->map(fn (array $day): int => count(collect($day['away'])->firstWhere('label', 'إجازة')['people']));
 
         $this->assertSame([0, 0, 1, 0, 0, 0, 0], $leavesPerDay->all());
     }

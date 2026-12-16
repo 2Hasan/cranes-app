@@ -13,5 +13,7 @@
     .sheet-table td.name button { text-align: right; }
     .sheet-table td.code button { text-align: center; }
     .sheet-table .selected { outline: 3px solid #f59e0b; outline-offset: -3px; }
+    .sheet-table td.name button.move { text-align: center; color: #b45309; background: #fffbeb; font-size: 12px; }
+    .sheet-away { margin-top: 10px; }
     .sheet-muted { color: #555; margin-top: 6px; }
 </style>

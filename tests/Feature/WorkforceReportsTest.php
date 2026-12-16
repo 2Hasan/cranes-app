@@ -77,7 +77,7 @@ class WorkforceReportsTest extends TestCase
         $this->assertStringContainsString('سعد النهاري', $html);
     }
 
-    public function test_an_approved_leave_is_listed_at_the_bottom_of_the_first_shift(): void
+    public function test_an_approved_leave_is_listed_under_the_shifts(): void
     {
         $user = User::factory()->create(['is_active' => true]);
         $employee = Employee::factory()->create(['full_name' => 'فهد القحطاني', 'status' => EmployeeStatus::Active]);
@@ -88,9 +88,12 @@ class WorkforceReportsTest extends TestCase
 
         $sheet = app(DailySheet::class)->build(CarbonImmutable::parse(self::START));
 
-        $this->assertSame('فهد القحطاني', $sheet['grid'][0][0]['name']);
-        $this->assertTrue($sheet['grid'][0][0]['leave']);
-        $this->assertSame('إجازة', $sheet['grid'][0][0]['code']);
+        $onLeave = collect($sheet['away'])->firstWhere('label', 'إجازة')['people'];
+
+        $this->assertNull($sheet['grid'][0][0]);
+        $this->assertSame(['فهد القحطاني'], array_column($onLeave, 'name'));
+        $this->assertTrue($onLeave[0]['leave']);
+        $this->assertSame('معتمدة', $onLeave[0]['code']);
     }
 
     public function test_an_archived_employee_still_shows_on_an_approved_day_sheet(): void

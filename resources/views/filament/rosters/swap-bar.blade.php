@@ -3,7 +3,7 @@
 @if ($swapFirst !== null)
     <div class="fixed inset-x-0 bottom-0 z-40 border-t border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 shadow-lg dark:border-amber-700 dark:bg-amber-900 dark:text-amber-100">
         <div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2">
-            <span>المختار: {{ $this->swapFirstLabel() }}. اضغط على شخص آخر لتبديل نوبتيهما.</span>
+            <span>المختار: {{ $this->swapFirstLabel() }}. اضغط على شخص آخر لتبديل نوبتيهما{{ ($gridMode ?? null) === 'matrix' ? '' : '، أو على «انقل هنا» لنقله لخانة فاضية' }}.</span>
             <div class="flex flex-wrap gap-2">
                 @if ($shiftMenu)
                     <button type="button" wire:click="editSwapFirst"
@@ -22,7 +22,7 @@
 @elseif ($lastSwap !== null)
     <div class="fixed inset-x-0 bottom-0 z-40 border-t border-teal-300 bg-teal-50 p-3 text-sm text-teal-900 shadow-lg dark:border-teal-700 dark:bg-teal-900 dark:text-teal-100">
         <div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2">
-            <span>تم التبديل: {{ $lastSwap['label'] }}</span>
+            <span>{{ $lastSwap['title'] ?? 'تم التبديل' }}: {{ $lastSwap['label'] }}</span>
             <div class="flex gap-2">
                 <button type="button" wire:click="undoLastSwap"
                     class="rounded-lg bg-gray-900 px-3 py-2 font-semibold text-white dark:bg-white dark:text-gray-900">تراجع</button>

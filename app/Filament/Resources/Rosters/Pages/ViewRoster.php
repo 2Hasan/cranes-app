@@ -133,14 +133,14 @@ class ViewRoster extends ViewRecord
         return $this->dateOptions();
     }
 
-    /** @return array{date: string, groups: list<string>, shifts: list<string>, lines: list<list<array<string, mixed>|null>>, rest: list<array{label: string, groups: string}>} */
+    /** @return array<string, mixed> */
     public function dayGrid(): array
     {
         $version = $this->getRecord()->latestVersion();
         $day = $this->selectedDay();
 
         return $version === null
-            ? ['date' => $day->toDateString(), 'groups' => [], 'shifts' => [], 'lines' => [], 'rest' => []]
+            ? ['date' => $day->toDateString(), 'groups' => [], 'shifts' => [], 'shift_ids' => [], 'lines' => [], 'away' => []]
             : app(RosterGrid::class)->day($version, $day, $this->shownVersions($day, $day));
     }
 
@@ -348,7 +348,7 @@ class ViewRoster extends ViewRecord
                             ->whereIn('id', collect($changes)->pluck('employee_id'))
                             ->pluck('full_name', 'id')
                             ->all(),
-                        'labels' => $labels,
+                        'labels' => $labels + RosterVersioner::namedOffLabels($changes),
                     ]);
                 }),
             Action::make('pdf')

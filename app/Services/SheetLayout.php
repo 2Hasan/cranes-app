@@ -12,32 +12,20 @@ class SheetLayout
     public const MIN_LINES = 6;
 
     /**
-     * Lays the cells out as table lines. Each shift is one column. Leaves go under the first shift, after one blank line
-     * when that shift has people. Missing cells on a line are null.
+     * Lays the cells out as table lines, one column for each list. Missing cells on a line are null.
      *
      * @template T
      *
-     * @param  list<list<T>>  $columns  One list of cells per shift, in shift order.
-     * @param  list<T>  $leaves  Leaves and absences, listed under the first shift.
+     * @param  list<list<T>>  $columns  One list of cells per column, in column order.
      * @return list<list<T|null>>
      */
-    public static function lines(array $columns, array $leaves): array
+    public static function lines(array $columns, int $minLines = self::MIN_LINES): array
     {
         if ($columns === []) {
             $columns = [[]];
         }
 
-        if ($leaves !== []) {
-            if ($columns[0] !== []) {
-                $columns[0][] = null;
-            }
-
-            foreach ($leaves as $leave) {
-                $columns[0][] = $leave;
-            }
-        }
-
-        $lineCount = max([self::MIN_LINES, ...array_map('count', $columns)]);
+        $lineCount = max([$minLines, ...array_map('count', $columns)]);
         $lines = [];
 
         for ($line = 0; $line < $lineCount; $line++) {

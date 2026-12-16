@@ -6,6 +6,7 @@ use App\Enums\EmployeeStatus;
 use App\Models\EmployeeGroupAssignment;
 use App\Models\EmployeePatternOverride;
 use App\Models\GroupPattern;
+use App\Models\LeaveRequest;
 use App\Models\PatternStep;
 use App\Models\Roster;
 use App\Models\RosterEntry;
@@ -13,6 +14,7 @@ use App\Models\RosterVersion;
 use App\Models\User;
 use App\Models\WorkGroup;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -64,7 +66,22 @@ class RosterGenerator
                 'created_by' => $by?->getKey(),
             ]);
 
-            $rows = array_map(fn (array $shift): array => $this->row($version, ...$shift), $shifts);
+            $leaves = $this->approvedLeaves(array_column($shifts, 0), $from, $to);
+
+            $rows = array_map(function (array $shift) use ($version, $leaves): array {
+                $row = $this->row($version, ...$shift);
+                [$employeeId, $day] = $shift;
+
+                // A leave approved before the roster existed is on it from the start, keeping the planned shift.
+                if ($row['status'] === RosterEntry::STATUS_SCHEDULED && $leaves->get($employeeId, collect())->contains(
+                    fn (LeaveRequest $leave): bool => $leave->starts_on->toDateString() <= $day->toDateString()
+                        && $leave->ends_on->toDateString() >= $day->toDateString(),
+                )) {
+                    $row['status'] = RosterEntry::STATUS_LEAVE;
+                }
+
+                return $row;
+            }, $shifts);
 
             foreach (array_chunk($rows, self::CHUNK_SIZE) as $chunk) {
                 RosterEntry::query()->insert($chunk);
@@ -84,11 +101,12 @@ class RosterGenerator
 
     /**
      * Builds a draft for every active group. A group that cannot have one is left out with the reason, and the rest
-     * are still made. A group that already has a roster for exactly this period keeps it.
+     * are still made. A group that already has a roster for exactly this period keeps it, unless $replaceDrafts asks
+     * for one that was never approved to be deleted and made again.
      *
      * @return array{rosters: list<Roster>, created: int, skipped: array<string, string>}
      */
-    public function generateAll(CarbonImmutable $from, CarbonImmutable $to, ?User $by = null, bool $fillMissing = false): array
+    public function generateAll(CarbonImmutable $from, CarbonImmutable $to, ?User $by = null, bool $fillMissing = false, bool $replaceDrafts = false): array
     {
         $this->refuseBadPeriod($from, $to);
 
@@ -97,16 +115,21 @@ class RosterGenerator
         $created = 0;
 
         foreach (WorkGroup::query()->where('is_active', true)->orderBy('name')->get() as $group) {
-            $existing = $fillMissing ? null : Roster::query()
+            $existing = $fillMissing ? collect() : Roster::query()
                 ->where('work_group_id', $group->getKey())
                 ->whereDate('period_start', $from->toDateString())
                 ->whereDate('period_end', $to->toDateString())
-                ->latest('id')
-                ->first();
+                ->with('versions')
+                ->orderByDesc('id')
+                ->get();
+            $replaceable = $replaceDrafts && $by !== null && $existing->isNotEmpty()
+                && ! $existing->contains(fn (Roster $roster): bool => $roster->versions->contains(fn (RosterVersion $version): bool => $version->isApproved()));
 
-            if ($existing !== null) {
-                $rosters[] = $existing;
-                $skipped[$group->name] = 'لها جدول لنفس الفترة، ولم يتغير.';
+            if ($existing->isNotEmpty() && ! $replaceable) {
+                $rosters[] = $existing->first();
+                $skipped[$group->name] = $existing->first()->versions->contains(fn (RosterVersion $version): bool => $version->isApproved())
+                    ? 'لها جدول معتمد لنفس الفترة، ولم يتغير.'
+                    : 'لها مسودة لنفس الفترة، ولم تتغير. لإعادة إنشائها فعّل «احذف مسودات نفس الفترة».';
 
                 continue;
             }
@@ -119,9 +142,15 @@ class RosterGenerator
                     continue;
                 }
 
-                $made = $fillMissing
-                    ? $this->fillMissing($group, $from, $to, $by)
-                    : [$this->generate($group, $from, $to, $by)];
+                $made = DB::transaction(function () use ($existing, $fillMissing, $group, $from, $to, $by): array {
+                    foreach ($existing as $old) {
+                        app(RosterVersioner::class)->deleteDraft($old, $by);
+                    }
+
+                    return $fillMissing
+                        ? $this->fillMissing($group, $from, $to, $by)
+                        : [$this->generate($group, $from, $to, $by)];
+                });
             } catch (ValidationException $exception) {
                 $skipped[$group->name] = collect($exception->errors())->flatten()->implode(' ');
 
@@ -287,6 +316,20 @@ class RosterGenerator
         }
 
         return $shifts;
+    }
+
+    /**
+     * @param  list<int>  $employeeIds
+     * @return Collection<int, Collection<int, LeaveRequest>> Approved leaves in the period, by employee.
+     */
+    private function approvedLeaves(array $employeeIds, CarbonImmutable $from, CarbonImmutable $to): Collection
+    {
+        return LeaveRequest::query()
+            ->whereIn('employee_id', array_unique($employeeIds))
+            ->whereIn('status', [LeaveRequest::STATUS_APPROVED, LeaveRequest::STATUS_TAKEN])
+            ->overlapping($from, $to)
+            ->get()
+            ->groupBy('employee_id');
     }
 
     /**

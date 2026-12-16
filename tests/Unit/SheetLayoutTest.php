@@ -9,31 +9,21 @@ class SheetLayoutTest extends TestCase
 {
     public function test_an_empty_day_still_has_the_minimum_blank_lines(): void
     {
-        $lines = SheetLayout::lines([[], [], []], []);
+        $lines = SheetLayout::lines([[], [], []]);
 
         $this->assertCount(SheetLayout::MIN_LINES, $lines);
         $this->assertSame([null, null, null], $lines[0]);
     }
 
-    public function test_leaves_go_under_the_first_shift_after_one_blank_line(): void
+    public function test_the_minimum_number_of_lines_can_be_lower(): void
     {
-        $lines = SheetLayout::lines([['A'], ['B'], []], ['L']);
-
-        $this->assertSame(['A', 'B', null], $lines[0]);
-        $this->assertSame([null, null, null], $lines[1]);
-        $this->assertSame(['L', null, null], $lines[2]);
-    }
-
-    public function test_leaves_follow_directly_when_the_first_shift_is_empty(): void
-    {
-        $lines = SheetLayout::lines([[], ['B']], ['L']);
-
-        $this->assertSame(['L', 'B'], $lines[0]);
+        $this->assertSame([['A', null]], SheetLayout::lines([['A'], []], 1));
+        $this->assertSame([[null, null]], SheetLayout::lines([[], []], 1));
     }
 
     public function test_more_people_than_the_minimum_add_lines(): void
     {
-        $lines = SheetLayout::lines([array_fill(0, 8, 'X'), [], []], []);
+        $lines = SheetLayout::lines([array_fill(0, 8, 'X'), [], []]);
 
         $this->assertCount(8, $lines);
     }

@@ -268,7 +268,8 @@ class DailySheetPage extends Page
         $names = Employee::withTrashed()->whereKey($changes->pluck('employee_id'))->pluck('full_name', 'id');
         $states = ShiftType::query()->pluck('name', 'id')
             ->mapWithKeys(fn (string $name, int $id): array => ['shift:'.$id => $name])
-            ->merge(['off:off' => 'راحة', 'off:leave' => 'إجازة', 'off:absent' => 'غياب']);
+            ->merge(['off:off' => 'راحة', 'off:leave' => 'إجازة', 'off:absent' => 'غياب'])
+            ->merge(RosterVersioner::namedOffLabels($changes->all()));
 
         $listed = $changes->take(self::LISTED_CHANGES)->map(fn (array $change): string => sprintf(
             '%s %s: من %s إلى %s',

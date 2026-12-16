@@ -24,7 +24,7 @@
 
     @if ($editing)
         <p class="text-sm text-gray-600 dark:text-gray-400">
-            اضغط على شخص ثم على شخص آخر لتبديل نوبتيهما. التبديل لا يظهر في جدول المشاركة إلا بعد {{ $this::canPublish() ? '«نشر التعديلات»' : 'أن ينشره من له صلاحية الاعتماد' }}.
+            اضغط على شخص ثم على شخص آخر لتبديل نوبتيهما، أو على «انقل هنا» لنقله لخانة فاضية. التعديل لا يظهر في جدول المشاركة إلا بعد {{ $this::canPublish() ? '«نشر التعديلات»' : 'أن ينشره من له صلاحية الاعتماد' }}.
         </p>
 
         <div class="space-y-4">
@@ -32,8 +32,10 @@
                 @include('filament.rosters.editable-sheet', [
                     'weekday' => $sheet['weekday'],
                     'dateLabel' => \Carbon\CarbonImmutable::parse($sheet['date'])->format('j/n/Y'),
+                    'date' => $sheet['date'],
                     'headers' => $sheet['shifts'],
                     'lines' => $sheet['grid'],
+                    'away' => $sheet['away'],
                 ])
             @endforeach
         </div>

@@ -25,6 +25,7 @@ class CallSigns
     public function __construct(
         private WorkforceSettings $settings,
         private AuditLogger $audit,
+        private RosterSelection $selection,
     ) {}
 
     /**
@@ -124,6 +125,44 @@ class CallSigns
 
             $this->occupy($busy, $candidate, $window);
             $entry->update(['call_sign_id' => $candidate]);
+        }
+    }
+
+    /**
+     * Gives someone moved onto a shift another sign when the one they have is already used on it, in their roster or
+     * another group's. A pinned sign stays theirs, and so does any sign when the duplicate rule is off.
+     */
+    public function avoidClash(RosterEntry $entry): void
+    {
+        if (! $entry->isWorking() || $entry->call_sign_id === null || ! $this->settings->get('call_sign_duplicate_rule')
+            || EmployeeCallSignPin::query()->where('employee_id', $entry->employee_id)->where('enabled', true)->exists()) {
+            return;
+        }
+
+        $date = $entry->work_date->toDateString();
+        $day = CarbonImmutable::parse($date);
+
+        $taken = RosterEntry::query()
+            ->whereIn('roster_version_id', [...$this->selection->newest($day, $day)[$date], $entry->roster_version_id])
+            ->whereDate('work_date', $date)
+            ->where('shift_type_id', $entry->shift_type_id)
+            ->whereKeyNot($entry->getKey())
+            ->working()
+            ->whereNotNull('call_sign_id')
+            ->pluck('call_sign_id')
+            ->map(fn (mixed $id): int => (int) $id)
+            ->all();
+
+        if (! in_array((int) $entry->call_sign_id, $taken, true)) {
+            return;
+        }
+
+        $free = collect($this->rotation($entry->version->roster->work_group_id))
+            ->merge(CallSign::query()->where('is_active', true)->orderBy('sort_order')->orderBy('id')->pluck('id'))
+            ->first(fn (int $id): bool => ! in_array($id, $taken, true));
+
+        if ($free !== null) {
+            $entry->update(['call_sign_id' => $free]);
         }
     }
 

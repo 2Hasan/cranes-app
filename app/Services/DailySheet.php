@@ -10,7 +10,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
 /**
- * The day's sheet for sharing: the three shifts with names, call signs and groups, then the leave under the first shift.
+ * The day's sheet for sharing: the three shifts with names, call signs and groups, then those on rest and on leave.
  */
 class DailySheet
 {
@@ -22,9 +22,10 @@ class DailySheet
      *
      * @return array{
      *     date: string, weekday: string,
-     *     shifts: list<array{name: string, group: string, people: list<array{entry_id: int, name: string, call_sign: string, group: string, cover: bool}>}>,
+     *     shifts: list<array{id: int, name: string, group: string, people: list<array{entry_id: int, name: string, call_sign: string, group: string, cover: bool}>}>,
      *     leaves: list<array{entry_id: ?int, name: string, group: string, type: string}>,
-     *     grid: list<list<array{entry_id: ?int, name: string, code: string, cover: bool, leave: bool}|null>>
+     *     grid: list<list<array{entry_id: int, name: string, code: string, cover: bool, leave: bool}|null>>,
+     *     away: list<array{label: string, groups: string, people: list<array{entry_id: ?int, name: string, code: string, cover: bool, leave: bool}>}>
      * }
      */
     public function build(CarbonImmutable $day, bool $editing = false): array
@@ -32,13 +33,13 @@ class DailySheet
         $date = $day->toDateString();
         $versionIds = $editing ? $this->selection->newest($day, $day)[$date] : RosterVersion::publishedIds();
 
-        $entries = RosterEntry::query()
+        $onDay = RosterEntry::query()
             ->whereDate('work_date', $date)
             ->whereIn('roster_version_id', $versionIds)
-            ->whereIn('status', [RosterEntry::STATUS_SCHEDULED, RosterEntry::STATUS_COVER])
-            ->whereNotNull('shift_type_id')
             ->with(['employee', 'shiftType', 'callSign', 'version.roster.group'])
             ->get();
+
+        $entries = $onDay->filter(fn (RosterEntry $entry): bool => $entry->isWorking());
 
         $shifts = ShiftType::query()
             ->where('is_active', true)
@@ -57,6 +58,7 @@ class DailySheet
                     ->values();
 
                 return [
+                    'id' => $shift->getKey(),
                     'name' => $shift->name,
                     'group' => $people->pluck('group')->unique()->implode('، '),
                     'people' => $people->all(),
@@ -65,17 +67,15 @@ class DailySheet
             ->values()
             ->all();
 
-        $leaveEntryIds = RosterEntry::query()
-            ->whereDate('work_date', $date)
-            ->whereIn('roster_version_id', $versionIds)
-            ->where('status', RosterEntry::STATUS_LEAVE)
-            ->pluck('id', 'employee_id');
+        $leaveEntryIds = $onDay->where('status', RosterEntry::STATUS_LEAVE)->pluck('id', 'employee_id');
 
-        $leaves = LeaveRequest::query()
-            ->where('status', LeaveRequest::STATUS_APPROVED)
+        $requests = LeaveRequest::query()
+            ->whereIn('status', [LeaveRequest::STATUS_APPROVED, LeaveRequest::STATUS_TAKEN])
             ->overlapping($day, $day)
             ->with(['employee', 'leaveType'])
-            ->get()
+            ->get();
+
+        $leaves = $requests
             ->map(fn (LeaveRequest $leave): array => [
                 'entry_id' => $leaveEntryIds->get($leave->employee_id),
                 'name' => $leave->employee->full_name,
@@ -90,7 +90,8 @@ class DailySheet
             'weekday' => $day->locale('ar')->translatedFormat('l'),
             'shifts' => $shifts,
             'leaves' => $leaves,
-            'grid' => $this->grid($shifts, $leaves),
+            'grid' => $this->grid($shifts),
+            'away' => $this->away($onDay, $leaves, $requests->pluck('employee_id')),
         ];
     }
 
@@ -120,16 +121,14 @@ class DailySheet
     }
 
     /**
-     * Lays the people out as table lines: one cell per shift (null where that shift has no one left on the line).
-     * Approved leaves go under the first shift, after its people.
+     * Lays the people on shifts out as table lines: one cell per shift, null where that shift has no one left on the line.
      *
-     * @param  list<array{name: string, group: string, people: list<array{entry_id: int, name: string, call_sign: string, group: string, cover: bool}>}>  $shifts
-     * @param  list<array{entry_id: ?int, name: string, group: string, type: string}>  $leaves
-     * @return list<list<array{entry_id: ?int, name: string, code: string, cover: bool, leave: bool}|null>>
+     * @param  list<array{id: int, name: string, group: string, people: list<array{entry_id: int, name: string, call_sign: string, group: string, cover: bool}>}>  $shifts
+     * @return list<list<array{entry_id: int, name: string, code: string, cover: bool, leave: bool}|null>>
      */
-    private function grid(array $shifts, array $leaves): array
+    private function grid(array $shifts): array
     {
-        $columns = array_map(fn (array $shift): array => array_map(
+        return SheetLayout::lines(array_map(fn (array $shift): array => array_map(
             fn (array $person): array => [
                 'entry_id' => $person['entry_id'],
                 'name' => $person['name'],
@@ -138,16 +137,59 @@ class DailySheet
                 'leave' => false,
             ],
             $shift['people'],
-        ), $shifts);
+        ), $shifts));
+    }
 
-        $leaveCells = array_map(fn (array $leave): array => [
-            'entry_id' => $leave['entry_id'],
-            'name' => $leave['name'],
-            'code' => 'إجازة',
-            'cover' => false,
-            'leave' => true,
-        ], $leaves);
+    /**
+     * Those not on a shift, one column for each reason. Rest and leave are always there, so someone can be moved to
+     * them. Someone on an approved leave is listed once, as on leave.
+     *
+     * @param  Collection<int, RosterEntry>  $onDay  The day's entries.
+     * @param  list<array{entry_id: ?int, name: string, group: string, type: string}>  $leaves
+     * @param  Collection<int, int>  $onLeave  Employee ids with an approved leave that day.
+     * @return list<array{label: string, groups: string, people: list<array{entry_id: ?int, name: string, code: string, cover: bool, leave: bool}>}>
+     */
+    private function away(Collection $onDay, array $leaves, Collection $onLeave): array
+    {
+        $byLabel = $onDay
+            ->whereIn('status', [RosterEntry::STATUS_OFF, RosterEntry::STATUS_ABSENT])
+            ->reject(fn (RosterEntry $entry): bool => $onLeave->contains($entry->employee_id))
+            ->sortBy(fn (RosterEntry $entry): string => $entry->employee->full_name)
+            ->groupBy(fn (RosterEntry $entry): string => $entry->status === RosterEntry::STATUS_ABSENT ? 'غياب' : ($entry->off_label ?? 'راحة'));
 
-        return SheetLayout::lines($columns, $leaveCells);
+        return collect(['راحة', 'إجازة'])
+            ->merge($byLabel->keys())
+            ->unique()
+            ->sortBy(fn (string $label): int => $label === 'غياب' ? 1 : 0)
+            ->map(function (string $label) use ($byLabel, $leaves): array {
+                $own = $byLabel->get($label, collect());
+
+                $people = $own->map(fn (RosterEntry $entry): array => [
+                    'entry_id' => $entry->getKey(),
+                    'name' => $entry->employee->full_name,
+                    'code' => '',
+                    'cover' => false,
+                    'leave' => false,
+                ])->values()->all();
+
+                if ($label === 'إجازة') {
+                    $people = [...$people, ...array_map(fn (array $leave): array => [
+                        'entry_id' => $leave['entry_id'],
+                        'name' => $leave['name'],
+                        'code' => 'معتمدة',
+                        'cover' => false,
+                        'leave' => true,
+                    ], $leaves)];
+                }
+
+                return [
+                    'label' => $label,
+                    'groups' => $own->map(fn (RosterEntry $entry): string => str_replace('المجموعة ', '', $entry->version->roster->group->name))
+                        ->unique()->sort()->implode('، '),
+                    'people' => $people,
+                ];
+            })
+            ->values()
+            ->all();
     }
 }

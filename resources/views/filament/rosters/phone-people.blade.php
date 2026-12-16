@@ -1,4 +1,5 @@
-{{-- One shift of a day on a phone: its title and a full-width button per person. Needs: $title, $group, $people, $swapFirst. --}}
+{{-- One column of a day on a phone: its title and a full-width button per person. Needs: $title, $group, $people,
+     $swapFirst, and $target (where a picked person is moved to from here, or null). --}}
 <div>
     <div class="flex items-center justify-between rounded-md bg-gray-200 px-3 py-1.5 text-sm font-bold">
         <span>{{ $title }}</span>
@@ -14,4 +15,11 @@
     @empty
         <p class="px-3 py-2 text-sm text-gray-500">لا أحد</p>
     @endforelse
+
+    @if ($swapFirst !== null && $target !== null)
+        <button type="button" wire:click="moveHere(@js($target['date']), @js($target['shift']), @js($target['off']))"
+            class="mt-1 flex min-h-11 w-full items-center justify-center rounded-md border-2 border-dashed border-amber-500 text-sm font-semibold text-amber-700">
+            انقل هنا
+        </button>
+    @endif
 </div>

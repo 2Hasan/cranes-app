@@ -26,12 +26,13 @@ class RosterEditor
         private CallSigns $callSigns,
     ) {}
 
-    public function setShift(RosterEntry $entry, ?ShiftType $shift, ?string $reason = null): RosterEntry
+    /** With no shift the day is off, under $offLabel when the pattern names that day; null means rest. */
+    public function setShift(RosterEntry $entry, ?ShiftType $shift, ?string $reason = null, ?string $offLabel = null): RosterEntry
     {
-        return $this->edit($entry->version, $entry->employee_id, $reason, 'roster.edit_shift', function () use ($entry, $shift, $reason): RosterEntry {
+        $changed = $this->edit($entry->version, $entry->employee_id, $reason, 'roster.edit_shift', function () use ($entry, $shift, $reason, $offLabel): RosterEntry {
             $wasLeave = $entry->status === RosterEntry::STATUS_LEAVE;
 
-            $this->applyShift($entry, $shift);
+            $this->applyShift($entry, $shift, $offLabel);
 
             if ($wasLeave) {
                 $this->cancelApprovedLeave($entry, $reason);
@@ -39,6 +40,10 @@ class RosterEditor
 
             return $entry;
         });
+
+        $this->callSigns->avoidClash($changed->refresh());
+
+        return $changed;
     }
 
     /**
@@ -56,9 +61,11 @@ class RosterEditor
             $secondShift = $second->shiftType;
             $firstWasLeave = $first->status === RosterEntry::STATUS_LEAVE;
             $secondWasLeave = $second->status === RosterEntry::STATUS_LEAVE;
+            $firstOffLabel = $first->off_label;
+            $secondOffLabel = $second->off_label;
 
-            $this->applyShift($first, $secondShift);
-            $this->applyShift($second, $firstShift);
+            $this->applyShift($first, $secondShift, $secondOffLabel);
+            $this->applyShift($second, $firstShift, $firstOffLabel);
 
             if ($firstWasLeave) {
                 $this->cancelApprovedLeave($first, $reason);
@@ -68,6 +75,9 @@ class RosterEditor
                 $this->cancelApprovedLeave($second, $reason);
             }
         });
+
+        $this->callSigns->avoidClash($first->refresh());
+        $this->callSigns->avoidClash($second->refresh());
     }
 
     public function add(RosterVersion $version, Employee $employee, CarbonImmutable $day, ?ShiftType $shift, ?string $reason = null): RosterEntry
@@ -97,13 +107,14 @@ class RosterEditor
     /**
      * The shift of an entry as it stands, for restore() to put back.
      *
-     * @return array{id: int, shift_type_id: ?int, off_label: ?string, status: string, source: ?string, starts_at: ?string, ends_at: ?string}
+     * @return array{id: int, shift_type_id: ?int, call_sign_id: ?int, off_label: ?string, status: string, source: ?string, starts_at: ?string, ends_at: ?string}
      */
     public function snapshot(RosterEntry $entry): array
     {
         return [
             'id' => $entry->getKey(),
             'shift_type_id' => $entry->shift_type_id,
+            'call_sign_id' => $entry->call_sign_id,
             'off_label' => $entry->off_label,
             'status' => $entry->status,
             'source' => $entry->source,
@@ -115,7 +126,7 @@ class RosterEditor
     /**
      * Puts entries back to their snapshots, under the same rules as any other edit.
      *
-     * @param  list<array{id: int, shift_type_id: ?int, off_label: ?string, status: string, source: ?string, starts_at: ?string, ends_at: ?string}>  $snapshots
+     * @param  list<array{id: int, shift_type_id: ?int, call_sign_id: ?int, off_label: ?string, status: string, source: ?string, starts_at: ?string, ends_at: ?string}>  $snapshots
      */
     public function restore(array $snapshots, ?string $reason = null): void
     {
@@ -224,11 +235,12 @@ class RosterEditor
         );
     }
 
-    private function applyShift(RosterEntry $entry, ?ShiftType $shift): void
+    private function applyShift(RosterEntry $entry, ?ShiftType $shift, ?string $offLabel = null): void
     {
         if ($shift === null) {
             $entry->fill([
                 'shift_type_id' => null,
+                'off_label' => $offLabel,
                 'status' => RosterEntry::STATUS_OFF,
                 'starts_at' => null,
                 'ends_at' => null,

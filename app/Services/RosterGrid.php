@@ -108,11 +108,11 @@ class RosterGrid
     }
 
     /**
-     * One day of the roster laid out as the daily sheet does: a name and a call-sign column for each active shift,
-     * with the leaves and absences under the first shift. Each cell carries its entry id, so the page edits it by a click.
+     * One day of the roster laid out as the daily sheet does: a name and a call-sign column for each active shift, and
+     * apart from them those on rest, leave or absent. Each cell carries its entry id, so the page edits it by a click.
      *
      * @param  array<string, list<int>>|null  $shownVersions  Version ids by date; null shows this version alone.
-     * @return array{date: string, groups: list<string>, shifts: list<string>, lines: list<list<array{entry_id: int, employee_id: int, name: string, code: string, status: string, cover: bool}|null>>, rest: list<array{label: string, groups: string}>}
+     * @return array{date: string, groups: list<string>, shifts: list<string>, shift_ids: list<int>, lines: list<list<array{entry_id: int, employee_id: int, name: string, code: string, status: string, cover: bool}|null>>, away: list<array{label: string, groups: string, people: list<array{entry_id: int, employee_id: int, name: string, code: string, status: string, cover: bool}>}>}
      */
     public function day(RosterVersion $version, CarbonImmutable $date, ?array $shownVersions = null): array
     {
@@ -123,7 +123,7 @@ class RosterGrid
      * The days from one date to the other, each laid out as {@see day()} lays one out. One query covers all of them.
      *
      * @param  array<string, list<int>>|null  $shownVersions
-     * @return list<array{date: string, groups: list<string>, shifts: list<string>, lines: list<list<array{entry_id: int, employee_id: int, name: string, code: string, status: string, cover: bool}|null>>, rest: list<array{label: string, groups: string}>}>
+     * @return list<array<string, mixed>>
      */
     public function week(RosterVersion $version, CarbonImmutable $from, CarbonImmutable $to, ?array $shownVersions = null): array
     {
@@ -144,11 +144,11 @@ class RosterGrid
 
     /**
      * One day's sheet from its entries (sorted by name) and the active shifts. A shift is headed by the groups of the
-     * people on it, and a group with nobody working that day is listed under its kind of rest.
+     * people on it.
      *
      * @param  Collection<int, RosterEntry>  $entries
      * @param  Collection<int, ShiftType>  $shifts
-     * @return array{date: string, groups: list<string>, shifts: list<string>, lines: list<list<array{entry_id: int, employee_id: int, name: string, code: string, status: string, cover: bool}|null>>, rest: list<array{label: string, groups: string}>}
+     * @return array<string, mixed>
      */
     private function sheetDay(CarbonImmutable $date, Collection $entries, Collection $shifts): array
     {
@@ -157,12 +157,6 @@ class RosterGrid
                 && in_array($entry->status, [RosterEntry::STATUS_SCHEDULED, RosterEntry::STATUS_COVER], true))
             ->values())
             ->values();
-
-        $leaves = $entries
-            ->filter(fn (RosterEntry $entry): bool => in_array($entry->status, [RosterEntry::STATUS_LEAVE, RosterEntry::STATUS_ABSENT], true))
-            ->map(fn (RosterEntry $entry): array => $this->dayCell($entry))
-            ->values()
-            ->all();
 
         $columns = $onShift
             ->map(fn (Collection $people): array => $people->map(fn (RosterEntry $entry): array => $this->dayCell($entry))->all())
@@ -174,33 +168,42 @@ class RosterGrid
                 ->map(fn (Collection $people): string => $this->letterList($people->map(fn (RosterEntry $entry): string => $this->groupLetter($entry))))
                 ->all(),
             'shifts' => $shifts->pluck('name')->values()->all(),
-            'lines' => SheetLayout::lines($columns, $leaves),
-            'rest' => $this->resting($entries),
+            'shift_ids' => $shifts->modelKeys(),
+            'lines' => SheetLayout::lines($columns),
+            'away' => $this->away($entries),
         ];
     }
 
     /**
-     * The groups that are off the whole day, under the name their pattern gives that day.
+     * Those not on a shift, one column for each reason: the name a pattern gives the day off, leave, or absence. Rest
+     * and leave are always there, so someone can be moved to them.
      *
      * @param  Collection<int, RosterEntry>  $entries  One day's entries.
-     * @return list<array{label: string, groups: string}>
+     * @return list<array{label: string, groups: string, people: list<array{entry_id: int, employee_id: int, name: string, code: string, status: string, cover: bool}>}>
      */
-    private function resting(Collection $entries): array
+    private function away(Collection $entries): array
     {
-        $byLabel = [];
+        $byLabel = $entries
+            ->whereIn('status', [RosterEntry::STATUS_OFF, RosterEntry::STATUS_LEAVE, RosterEntry::STATUS_ABSENT])
+            ->groupBy(fn (RosterEntry $entry): string => match ($entry->status) {
+                RosterEntry::STATUS_LEAVE => 'إجازة',
+                RosterEntry::STATUS_ABSENT => 'غياب',
+                default => $entry->off_label ?? 'راحة',
+            });
 
-        foreach ($entries->groupBy(fn (RosterEntry $entry): string => $this->groupLetter($entry)) as $letter => $own) {
-            if ($own->contains(fn (RosterEntry $entry): bool => $entry->status !== RosterEntry::STATUS_OFF)) {
-                continue;
-            }
+        return collect(['راحة', 'إجازة'])
+            ->merge($byLabel->keys())
+            ->unique()
+            ->sortBy(fn (string $label): int => $label === 'غياب' ? 1 : 0)
+            ->map(function (string $label) use ($byLabel): array {
+                $people = $byLabel->get($label, collect());
 
-            $label = $own->countBy(fn (RosterEntry $entry): string => $entry->off_label ?? 'راحة')->sortDesc()->keys()->first();
-            $byLabel[$label][] = $letter;
-        }
-
-        return collect($byLabel)
-            ->map(fn (array $letters, string $label): array => ['label' => $label, 'groups' => $this->letterList(collect($letters))])
-            ->sortBy(fn (array $rest): int => $rest['label'] === 'راحة' ? 0 : 1)
+                return [
+                    'label' => $label,
+                    'groups' => $this->letterList($people->map(fn (RosterEntry $entry): string => $this->groupLetter($entry))),
+                    'people' => $people->map(fn (RosterEntry $entry): array => $this->dayCell($entry))->values()->all(),
+                ];
+            })
             ->values()
             ->all();
     }
@@ -281,9 +284,10 @@ class RosterGrid
             'entry_id' => $entry->getKey(),
             'employee_id' => $entry->employee_id,
             'name' => $entry->employee->full_name,
+            // Only someone on a shift has a call sign. An approved leave is told apart from a day off in the pattern.
             'code' => match ($entry->status) {
-                RosterEntry::STATUS_LEAVE => 'إجازة',
-                RosterEntry::STATUS_ABSENT => 'غياب',
+                RosterEntry::STATUS_LEAVE => 'معتمدة',
+                RosterEntry::STATUS_OFF, RosterEntry::STATUS_ABSENT => '',
                 default => SheetLayout::callSignLabel($entry->callSign?->code),
             },
             'status' => $entry->status,
