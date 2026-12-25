@@ -6,12 +6,14 @@ use App\Enums\AdminNavigation;
 use App\Filament\Resources\RewardRules\Pages\ManageRewardRules;
 use App\Models\LeaveType;
 use App\Models\RewardRule;
+use App\Services\RewardService;
 use BackedEnum;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
@@ -88,14 +90,37 @@ class RewardRuleResource extends Resource
                 TextColumn::make('points_required')->label('النقاط')->numeric(),
                 TextColumn::make('reward_days')
                     ->label('أيام الإجازة')
-                    ->state(fn (RewardRule $record): int|string|null => $record->givesLeave() ? ($record->reward_days ?: 'غير محددة') : null)
+                    ->state(fn (RewardRule $record): int|string|null => $record->isMissingDays() ? 'غير محددة' : ($record->givesLeave() ? $record->reward_days : null))
                     ->color(fn (int|string|null $state): ?string => is_string($state) ? 'danger' : null)
                     ->placeholder('—'),
                 IconColumn::make('is_active')->label('مفعّلة')->boolean(),
             ])
             ->recordActions([
-                EditAction::make()->label('تعديل'),
+                EditAction::make()
+                    ->label('تعديل')
+                    ->after(fn (RewardRule $record) => self::creditApprovedBefore($record)),
             ]);
+    }
+
+    /**
+     * Once a leave rule gets the days it was saved without, the rewards already approved get theirs. A rule that was
+     * for money is left alone: what it paid is added only by hand.
+     */
+    private static function creditApprovedBefore(RewardRule $rule): void
+    {
+        if ($rule->wasChanged('reward_type') || ! $rule->wasChanged('reward_days') || (int) $rule->getPrevious()['reward_days'] > 0) {
+            return;
+        }
+
+        $credited = app(RewardService::class)->creditApprovedBefore($rule, auth()->user());
+
+        if ($credited > 0) {
+            Notification::make()
+                ->title('أُضيفت أيام المكافآت المعتمدة من قبل إلى الرصيد')
+                ->body("عدد المكافآت: {$credited}. لم يُخصم شيء من النقاط.")
+                ->success()
+                ->send();
+        }
     }
 
     public static function getPages(): array

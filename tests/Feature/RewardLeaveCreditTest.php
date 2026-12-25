@@ -81,6 +81,48 @@ class RewardLeaveCreditTest extends TestCase
         $this->assertSame(5, app(PointsService::class)->balance($this->employee));
     }
 
+    public function test_approving_a_leave_reward_whose_rule_has_no_days_asks_for_them_and_adds_them(): void
+    {
+        $rule = $this->rule(days: null);
+        $claim = $this->claim($rule);
+
+        $page = Livewire::actingAs($this->admin)
+            ->test(ManagePointClaims::class)
+            ->callTableAction('approve', $claim, ['days' => null])
+            ->assertHasTableActionErrors(['days' => 'required']);
+
+        $this->assertSame(PointClaim::STATUS_REQUESTED, $claim->fresh()->status);
+
+        $page->setTableActionData(['days' => 1])
+            ->callMountedTableAction()
+            ->assertHasNoTableActionErrors()
+            ->assertNotified('تم اعتماد المكافأة وصرفها');
+
+        $this->assertSame(1, $this->balance());
+        $this->assertSame(3, app(PointsService::class)->balance($this->employee));
+        $this->assertSame(1, $rule->fresh()->reward_days);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'reward.rule_days']);
+    }
+
+    public function test_the_days_given_at_approval_never_replace_those_of_the_rule(): void
+    {
+        $rule = $this->rule(days: 1);
+
+        app(RewardService::class)->approve($this->claim($rule), $this->admin, days: 9);
+
+        $this->assertSame(1, $this->balance());
+        $this->assertSame(1, $rule->fresh()->reward_days);
+    }
+
+    public function test_a_value_reward_is_shown_as_one_that_adds_no_days(): void
+    {
+        $this->claim($this->rule(days: null, type: RewardRule::TYPE_VALUE), PointClaim::STATUS_APPROVED);
+
+        Livewire::actingAs($this->admin)
+            ->test(ManagePointClaims::class)
+            ->assertSee('مكافأة مالية، بلا أيام');
+    }
+
     public function test_a_leave_rule_needs_its_days_and_a_value_rule_does_not(): void
     {
         Livewire::actingAs($this->admin)
@@ -99,26 +141,90 @@ class RewardLeaveCreditTest extends TestCase
         $rule = $this->rule(days: null);
         $claim = $this->claim($rule, PointClaim::STATUS_APPROVED);
 
-        $page = Livewire::actingAs($this->admin)
+        Livewire::actingAs($this->admin)
             ->test(ManagePointClaims::class)
             ->assertSee('لم يُضف إلى الرصيد')
-            ->callTableAction('credit', $claim)
-            ->assertNotified('لم يُضف إلى الرصيد');
-
-        $this->assertSame(0, $this->balance());
-
-        $rule->update(['reward_days' => 1]);
-
-        $page->callTableAction('credit', $claim)
+            ->callTableAction('credit', $claim, ['days' => 1])
             ->assertNotified('تمت الإضافة إلى الرصيد')
             ->assertTableActionHidden('credit', $claim);
 
         $this->assertSame(1, $this->balance());
+        $this->assertSame(1, $rule->fresh()->reward_days);
+        $this->assertSame(5, app(PointsService::class)->balance($this->employee));
         $this->assertDatabaseHas('audit_logs', ['action' => 'reward.credit']);
 
         $this->expectException(ValidationException::class);
 
         app(RewardService::class)->credit($claim->fresh(), $this->admin);
+    }
+
+    public function test_giving_a_rule_its_days_adds_them_for_the_rewards_approved_before(): void
+    {
+        $rule = $this->rule(days: null);
+        $this->claim($rule, PointClaim::STATUS_APPROVED);
+        $this->claim($rule, PointClaim::STATUS_REQUESTED);
+
+        $page = Livewire::actingAs($this->admin)
+            ->test(ManageRewardRules::class)
+            ->callTableAction('edit', $rule, ['reward_days' => 1])
+            ->assertHasNoTableActionErrors()
+            ->assertNotified('أُضيفت أيام المكافآت المعتمدة من قبل إلى الرصيد');
+
+        $this->assertSame(1, $this->balance());
+        $this->assertSame(5, app(PointsService::class)->balance($this->employee));
+
+        $page->callTableAction('edit', $rule, ['reward_days' => 3]);
+
+        $this->assertSame(1, $this->balance());
+    }
+
+    public function test_days_given_at_approval_also_reach_the_rewards_approved_before(): void
+    {
+        $rule = $this->rule(days: null);
+        $this->claim($rule, PointClaim::STATUS_APPROVED);
+        $waiting = $this->claim($rule);
+
+        app(RewardService::class)->approve($waiting, $this->admin, days: 1);
+
+        $this->assertSame(2, $this->balance());
+        $this->assertSame(3, app(PointsService::class)->balance($this->employee));
+    }
+
+    public function test_a_money_rule_turned_into_leave_adds_nothing_by_itself_for_what_was_already_paid(): void
+    {
+        $rule = $this->rule(days: null, type: RewardRule::TYPE_VALUE);
+        $claim = $this->claim($rule, PointClaim::STATUS_APPROVED);
+
+        Livewire::actingAs($this->admin)
+            ->test(ManageRewardRules::class)
+            ->callTableAction('edit', $rule, ['reward_type' => RewardRule::TYPE_LEAVE_DAYS, 'reward_days' => 1])
+            ->assertHasNoTableActionErrors();
+
+        $this->assertSame(0, $this->balance());
+        $this->assertTrue($claim->fresh()->isMissingLeaveCredit());
+    }
+
+    public function test_the_update_adds_the_days_of_rewards_approved_before_it_once(): void
+    {
+        $annual = LeaveType::query()->where('code', 'annual')->firstOrFail();
+        $toAnnual = $this->rule(days: 2);
+        $toAnnual->update(['leave_type_id' => $annual->getKey()]);
+        $rule = $this->rule(days: 1);
+
+        $missing = $this->claim($rule, PointClaim::STATUS_APPROVED);
+        $this->claim($toAnnual, PointClaim::STATUS_APPROVED);
+        $this->claim($rule, PointClaim::STATUS_REQUESTED);
+        $this->claim($this->rule(days: null), PointClaim::STATUS_APPROVED);
+        $this->claim($this->rule(days: 4, type: RewardRule::TYPE_VALUE), PointClaim::STATUS_APPROVED);
+        app(RewardService::class)->approve($this->claim($rule), $this->admin);
+
+        $update = require database_path('migrations/2026_12_25_100200_credit_leave_of_approved_rewards.php');
+        $update->up();
+        $update->up();
+
+        $this->assertSame(2, $this->balance());
+        $this->assertSame(2, app(LeaveLedger::class)->balance($this->employee, $annual));
+        $this->assertFalse($missing->fresh()->isMissingLeaveCredit());
     }
 
     public function test_only_an_approved_leave_reward_can_be_added_later(): void

@@ -132,6 +132,7 @@
 
 .dark .fi-topbar,
 .dark .fi-sidebar,
+.dark .fi-sidebar .fi-sidebar-group[data-group-label=""],
 .dark .fi-body-has-topbar .fi-sidebar-header {
     background: var(--navy-950);
 }
@@ -179,6 +180,16 @@
 
     & .fi-sidebar-nav-groups {
         row-gap: 0.75rem;
+    }
+
+    /* The home page stays in sight when the menu scrolls down to the open page. The offset is the menu's own padding. */
+    & .fi-sidebar-group[data-group-label=""] {
+        position: sticky;
+        top: -2rem;
+        z-index: 1;
+        margin-block: -0.5rem;
+        padding-block: 0.5rem;
+        background: var(--navy-900);
     }
 
     & .fi-sidebar-group-label {

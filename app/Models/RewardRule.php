@@ -43,6 +43,12 @@ class RewardRule extends Model
         return $this->reward_type === self::TYPE_LEAVE_DAYS;
     }
 
+    /** A leave reward saved without its days, so approving it would add nothing to the balance. */
+    public function isMissingDays(): bool
+    {
+        return $this->givesLeave() && (int) $this->reward_days < 1;
+    }
+
     /** @return BelongsTo<LeaveType, $this> */
     public function leaveType(): BelongsTo
     {

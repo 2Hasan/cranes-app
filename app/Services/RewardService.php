@@ -118,9 +118,10 @@ class RewardService
         return $claim;
     }
 
-    public function approve(PointClaim $claim, User $by, ?string $note = null): PointClaim
+    /** @param  int|null  $days  The days of leave, for a rule that was saved without them. */
+    public function approve(PointClaim $claim, User $by, ?string $note = null, ?int $days = null): PointClaim
     {
-        return DB::transaction(function () use ($claim, $by, $note): PointClaim {
+        return DB::transaction(function () use ($claim, $by, $note, $days): PointClaim {
             $locked = PointClaim::query()->whereKey($claim->getKey())->lockForUpdate()->firstOrFail();
 
             if ($locked->status !== PointClaim::STATUS_REQUESTED) {
@@ -130,7 +131,7 @@ class RewardService
             $employee = $locked->employee;
             $rule = $locked->rule;
 
-            $this->refuseWithoutDays($rule);
+            $isCompleted = $this->completeDays($rule, $days);
 
             $this->points->redeem(
                 employee: $employee,
@@ -153,29 +154,60 @@ class RewardService
 
             $this->audit->record(action: 'reward.approve', subject: $locked, after: ['rule' => $rule->name], reason: $note);
 
+            if ($isCompleted) {
+                $this->creditApprovedBefore($rule, $by);
+            }
+
             return $locked;
         });
     }
 
     /**
      * Adds the days of a reward that was approved while its rule had none, so its points were taken for nothing.
+     *
+     * @param  int|null  $days  The days of leave, for a rule that still has none.
      */
-    public function credit(PointClaim $claim, User $by): PointClaim
+    public function credit(PointClaim $claim, User $by, ?int $days = null): PointClaim
     {
-        return DB::transaction(function () use ($claim, $by): PointClaim {
+        return DB::transaction(function () use ($claim, $by, $days): PointClaim {
             $locked = PointClaim::query()->whereKey($claim->getKey())->lockForUpdate()->firstOrFail();
 
             if (! $locked->isMissingLeaveCredit()) {
                 throw ValidationException::withMessages(['status' => 'لا توجد أيام تُضاف: المكافأة غير معتمدة، أو ليست أيام إجازة، أو أُضيفت أيامها من قبل.']);
             }
 
-            $this->refuseWithoutDays($locked->rule);
+            $isCompleted = $this->completeDays($locked->rule, $days);
             $this->addLeave($locked, $by);
 
             $this->audit->record(action: 'reward.credit', subject: $locked, after: ['rule' => $locked->rule->name, 'days' => $locked->rule->reward_days]);
 
+            if ($isCompleted) {
+                $this->creditApprovedBefore($locked->rule, $by);
+            }
+
             return $locked;
         });
+    }
+
+    /**
+     * Adds the days of every reward that was approved while the rule had none, once the rule has them.
+     * Returns how many rewards were added to a balance.
+     */
+    public function creditApprovedBefore(RewardRule $rule, User $by): int
+    {
+        if (! $rule->givesLeave() || $rule->isMissingDays()) {
+            return 0;
+        }
+
+        return PointClaim::query()
+            ->where('reward_rule_id', $rule->getKey())
+            ->where('status', PointClaim::STATUS_APPROVED)
+            ->whereDoesntHave('leaveCredit')
+            ->whereHas('employee')
+            ->orderBy('id')
+            ->get()
+            ->each(fn (PointClaim $claim): PointClaim => $this->credit($claim, $by))
+            ->count();
     }
 
     /** The balance a rule's days go to: the one chosen on the rule, or extra leave. */
@@ -202,14 +234,27 @@ class RewardService
         return $claim;
     }
 
-    /** Points are never taken for a leave reward that would add nothing. */
-    private function refuseWithoutDays(RewardRule $rule): void
+    /**
+     * Saves the days on a leave rule that has none, so they are asked for once. Without them the reward is refused:
+     * points are never taken for a leave reward that would add nothing. Returns whether the days were saved now.
+     */
+    private function completeDays(RewardRule $rule, ?int $days): bool
     {
-        if ($rule->givesLeave() && (int) $rule->reward_days < 1) {
+        if (! $rule->isMissingDays()) {
+            return false;
+        }
+
+        if ((int) $days < 1) {
             throw ValidationException::withMessages([
-                'reward_days' => "المكافأة «{$rule->name}» ليس فيها عدد أيام. اكتب عدد أيام الإجازة في «قواعد المكافآت» ثم أعد المحاولة.",
+                'reward_days' => "المكافأة «{$rule->name}» ليس فيها عدد أيام. اكتب عدد أيام الإجازة ثم أعد المحاولة.",
             ]);
         }
+
+        $rule->update(['reward_days' => $days]);
+
+        $this->audit->record(action: 'reward.rule_days', subject: $rule, after: ['rule' => $rule->name, 'days' => $days]);
+
+        return true;
     }
 
     private function addLeave(PointClaim $claim, User $by): void

@@ -11,6 +11,7 @@ use App\Services\RewardService;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -63,6 +64,7 @@ class PointClaimResource extends Resource
                     ->state(fn (PointClaim $record): ?string => match (true) {
                         $record->leaveCredit !== null => ArabicCount::days($record->leaveCredit->amount).'، '.$record->leaveCredit->leaveType->name,
                         $record->isMissingLeaveCredit() => 'لم يُضف إلى الرصيد',
+                        ! $record->rule->givesLeave() => 'مكافأة مالية، بلا أيام',
                         default => null,
                     })
                     ->color(fn (PointClaim $record): ?string => $record->isMissingLeaveCredit() ? 'danger' : null)
@@ -95,9 +97,10 @@ class PointClaimResource extends Resource
                         && (auth()->user()?->can('rewards.approve') ?? false))
                     ->requiresConfirmation()
                     ->modalDescription(fn (PointClaim $record): string => self::effect($record))
-                    ->action(function (PointClaim $record): void {
+                    ->schema(fn (PointClaim $record): array => self::missingDays($record))
+                    ->action(function (PointClaim $record, array $data): void {
                         try {
-                            app(RewardService::class)->approve($record, auth()->user());
+                            app(RewardService::class)->approve($record, auth()->user(), days: self::days($data));
                         } catch (ValidationException $exception) {
                             Notification::make()->title('لم تُصرف المكافأة')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
 
@@ -113,9 +116,10 @@ class PointClaimResource extends Resource
                         && (auth()->user()?->can('rewards.approve') ?? false))
                     ->requiresConfirmation()
                     ->modalDescription('اعتُمدت هذه المكافأة وخُصمت نقاطها، ولم تُضف أيامها إلى رصيد الإجازات. تُضاف الآن مرة واحدة، ولا يُخصم شيء من النقاط.')
-                    ->action(function (PointClaim $record): void {
+                    ->schema(fn (PointClaim $record): array => self::missingDays($record))
+                    ->action(function (PointClaim $record, array $data): void {
                         try {
-                            app(RewardService::class)->credit($record, auth()->user());
+                            app(RewardService::class)->credit($record, auth()->user(), self::days($data));
                         } catch (ValidationException $exception) {
                             Notification::make()->title('لم يُضف إلى الرصيد')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
 
@@ -152,12 +156,39 @@ class PointClaimResource extends Resource
     {
         $rule = $claim->rule;
         $gain = match (true) {
-            ! $rule->givesLeave() => 'المكافأة قيمة مالية تُسجَّل فقط، ولا تُضاف أيام إلى رصيد الإجازات.',
-            (int) $rule->reward_days < 1 => 'لا يمكن اعتمادها الآن: اكتب عدد أيام الإجازة في «قواعد المكافآت» أولاً.',
+            ! $rule->givesLeave() => 'المكافأة قيمة مالية تُسجَّل فقط، ولا تُضاف أيام إلى رصيد الإجازات. إن كانت إجازة فغيّر نوعها في «قواعد المكافآت» أولاً.',
+            $rule->isMissingDays() => 'تُضاف الأيام التي تكتبها إلى رصيد «'.app(RewardService::class)->leaveTypeOf($rule)->label().'».',
             default => 'يُضاف إلى رصيد «'.app(RewardService::class)->leaveTypeOf($rule)->label().'»: '.ArabicCount::days((int) $rule->reward_days).'.',
         };
 
         return "{$claim->employee->full_name}، يُخصم من النقاط: {$claim->points_snapshot}. {$gain}";
+    }
+
+    /**
+     * The days of leave, asked for only when the rule was saved without them.
+     *
+     * @return list<TextInput>
+     */
+    private static function missingDays(PointClaim $claim): array
+    {
+        if (! $claim->rule->isMissingDays()) {
+            return [];
+        }
+
+        return [
+            TextInput::make('days')
+                ->label('عدد أيام الإجازة')
+                ->integer()
+                ->minValue(1)
+                ->required()
+                ->helperText('قاعدة المكافأة «'.$claim->rule->name.'» محفوظة بلا عدد أيام. يُحفظ العدد فيها، وتُضاف به أيام المكافآت التي اعتُمدت من قبل.'),
+        ];
+    }
+
+    /** @param  array<string, mixed>  $data */
+    private static function days(array $data): ?int
+    {
+        return isset($data['days']) ? (int) $data['days'] : null;
     }
 
     /** What the reward added and what the balance is now, or nothing when it adds no leave. */
