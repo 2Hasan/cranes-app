@@ -18,6 +18,8 @@ use Carbon\CarbonImmutable;
  */
 class HrReport
 {
+    public function __construct(private LeaveRequests $requests) {}
+
     /** @return list<array<string, string|int|float>> */
     public function rows(CarbonImmutable $from, CarbonImmutable $to): array
     {
@@ -51,11 +53,13 @@ class HrReport
                     ->where('leave_type_id', $annual->getKey())
                     ->sum('amount');
 
-                $leaveDays = (int) LeaveRequest::query()
+                $leaveDays = LeaveRequest::query()
                     ->where('employee_id', $employee->getKey())
                     ->whereIn('status', [LeaveRequest::STATUS_APPROVED, LeaveRequest::STATUS_TAKEN])
                     ->overlapping($from, $to)
-                    ->sum('days');
+                    ->with('employee')
+                    ->get()
+                    ->sum(fn (LeaveRequest $leave): int => $this->requests->daysWithin($leave, $from, $to));
 
                 $callSign = CallSignUsage::query()
                     ->with('callSign')

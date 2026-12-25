@@ -1,108 +1,89 @@
 <x-filament-panels::page>
-    <div class="max-w-2xl">
+    <section class="ui-panel">
         {{ $this->content }}
-    </div>
+    </section>
 
     @php($report = $this->report())
 
     @if ($report === null)
-        <p class="text-gray-500">اختر موظفاً والفترة لعرض تقريره.</p>
+        <p class="ui-muted">اختر موظفاً والفترة لعرض تقريره.</p>
     @else
         @php($summary = $report['summary'])
 
-        <div class="flex flex-wrap items-start justify-between gap-4">
-            <div>
-                <h2 class="text-xl font-bold">{{ $report['employee']['name'] }}</h2>
-                <p class="text-sm text-gray-500">
-                    {{ $report['employee']['number'] }} · {{ $report['employee']['job'] }} · {{ $report['employee']['department'] }} · {{ $report['employee']['group'] }} · {{ $report['employee']['workType'] }}
-                </p>
-                <p class="text-sm text-gray-500" dir="ltr">{{ $report['period']['from'] }} – {{ $report['period']['to'] }}</p>
+        <section class="ui-panel">
+            <h2 class="ui-heading">{{ $report['employee']['name'] }}</h2>
+            <p class="ui-muted">{{ collect([$report['employee']['number'], $report['employee']['job'], $report['employee']['department'], $report['employee']['group'], $report['employee']['workType']])->filter()->implode('، ') }}</p>
+
+            <dl class="ui-figures">
+                @foreach ([
+                    'أيام العمل' => $summary['workDays'],
+                    'عدد النوبات' => $summary['shifts'],
+                    'ساعات العمل' => $summary['workHours'],
+                    'ساعات العمل الإضافي' => $summary['overtimeHours'],
+                    'مرات التغطية' => $summary['covers'],
+                    'الإجازات السنوية (أيام)' => $summary['annualDays'],
+                    'الإجازات المرضية (أيام)' => $summary['sickDays'],
+                    'بقية الإجازات (أيام)' => $summary['otherLeaveDays'],
+                    'الإجازات بالساعات' => $summary['hourlyLeaveHours'],
+                    'النقاط المكتسبة' => $summary['pointsEarned'],
+                    'المكافآت المعتمدة' => $summary['rewardsApproved'],
+                ] as $label => $value)
+                    <div><dt>{{ $label }}</dt><dd>{{ $value }}</dd></div>
+                @endforeach
+            </dl>
+        </section>
+
+        <div class="ui-pair">
+            <section class="ui-panel">
+                <h2 class="ui-heading">الأيام</h2>
+                @if ($report['days'] === [])
+                    <p class="ui-empty">لا توجد أيام مجدولة في هذه الفترة.</p>
+                @else
+                    <div class="ui-scroll">
+                        <table class="ui-table">
+                            <thead><tr><th>التاريخ</th><th>النوبة</th><th>الحالة</th></tr></thead>
+                            <tbody>
+                                @foreach ($report['days'] as $day)
+                                    <tr><td>{{ \Carbon\CarbonImmutable::parse($day['date'])->locale('ar')->translatedFormat('l j/n/Y') }}</td><td>{{ $day['shift'] }}</td><td>{{ $day['status'] }}</td></tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
+            </section>
+
+            <div class="ui-stack">
+                <section class="ui-panel">
+                    <h2 class="ui-heading">الإجازات</h2>
+                    @forelse ($report['leaves'] as $leave)
+                        <div class="ui-row">
+                            <span class="ui-chip kind-leave">{{ $leave['type'] }}</span>
+                            <span>{{ \Carbon\CarbonImmutable::parse($leave['from'])->format('j/n') }} – {{ \Carbon\CarbonImmutable::parse($leave['to'])->format('j/n/Y') }}</span>
+                            <span class="ui-row-end"><span class="ui-muted">{{ \App\Models\LeaveRequest::length($leave['days'], $leave['hours']) }}</span> {{ $leave['status'] }}</span>
+                        </div>
+                    @empty
+                        <p class="ui-empty">لا توجد إجازات في هذه الفترة.</p>
+                    @endforelse
+                </section>
+
+                <section class="ui-panel">
+                    <h2 class="ui-heading">سجل النداءات</h2>
+                    @forelse ($report['callSigns'] as $sign)
+                        <div class="ui-row"><span>{{ \Carbon\CarbonImmutable::parse($sign['date'])->format('j/n/Y') }}</span><b class="ui-row-end">{{ $sign['code'] }}</b></div>
+                    @empty
+                        <p class="ui-empty">لا توجد نداءات مُحتسبة في هذه الفترة.</p>
+                    @endforelse
+                </section>
+
+                <section class="ui-panel">
+                    <h2 class="ui-heading">المكافآت المعتمدة</h2>
+                    @forelse ($report['rewards'] as $reward)
+                        <div class="ui-row"><span>{{ $reward['rule'] }}</span><span class="ui-row-end ui-muted">{{ $reward['decided'] }}</span></div>
+                    @empty
+                        <p class="ui-empty">لا توجد مكافآت معتمدة في هذه الفترة.</p>
+                    @endforelse
+                </section>
             </div>
-        </div>
-
-        <div class="grid grid-cols-2 gap-4 md:grid-cols-4">
-            @foreach ([
-                'أيام العمل' => $summary['workDays'],
-                'عدد النوبات' => $summary['shifts'],
-                'ساعات العمل' => $summary['workHours'],
-                'ساعات العمل الإضافي' => $summary['overtimeHours'],
-                'مرات التغطية' => $summary['covers'],
-                'الإجازات السنوية (أيام)' => $summary['annualDays'],
-                'الإجازات المرضية (أيام)' => $summary['sickDays'],
-                'بقية الإجازات (أيام)' => $summary['otherLeaveDays'],
-                'الإجازات بالساعات' => $summary['hourlyLeaveHours'],
-                'النقاط المكتسبة' => $summary['pointsEarned'],
-                'المكافآت المعتمدة' => $summary['rewardsApproved'],
-            ] as $label => $value)
-                <div class="rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
-                    <div class="text-xs text-gray-500">{{ $label }}</div>
-                    <div class="mt-1 text-xl font-bold" dir="ltr">{{ $value }}</div>
-                </div>
-            @endforeach
-        </div>
-
-        <div class="grid gap-6 lg:grid-cols-2">
-            <section class="rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
-                <h3 class="mb-3 font-semibold">تفاصيل التواريخ</h3>
-                <table class="min-w-full text-sm">
-                    <thead><tr><th class="px-2 py-1 text-right">التاريخ</th><th class="px-2 py-1 text-right">النوبة</th><th class="px-2 py-1 text-right">الحالة</th></tr></thead>
-                    <tbody>
-                        @forelse ($report['days'] as $day)
-                            <tr class="border-t"><td class="px-2 py-1" dir="ltr">{{ $day['date'] }}</td><td class="px-2 py-1">{{ $day['shift'] }}</td><td class="px-2 py-1">{{ $day['status'] }}</td></tr>
-                        @empty
-                            <tr><td class="px-2 py-3 text-gray-500" colspan="3">لا توجد أيام مجدولة في هذه الفترة.</td></tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </section>
-
-            <section class="rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
-                <h3 class="mb-3 font-semibold">الإجازات</h3>
-                <table class="min-w-full text-sm">
-                    <thead><tr><th class="px-2 py-1 text-right">النوع</th><th class="px-2 py-1 text-right">من</th><th class="px-2 py-1 text-right">إلى</th><th class="px-2 py-1 text-right">المدة</th><th class="px-2 py-1 text-right">الحالة</th></tr></thead>
-                    <tbody>
-                        @forelse ($report['leaves'] as $leave)
-                            <tr class="border-t">
-                                <td class="px-2 py-1">{{ $leave['type'] }}</td>
-                                <td class="px-2 py-1" dir="ltr">{{ $leave['from'] }}</td>
-                                <td class="px-2 py-1" dir="ltr">{{ $leave['to'] }}</td>
-                                <td class="px-2 py-1" dir="ltr">{{ $leave['hours'] !== null ? $leave['hours'].' ساعة' : $leave['days'].' يوم' }}</td>
-                                <td class="px-2 py-1">{{ $leave['status'] === 'taken' ? 'تمت' : 'معتمدة' }}</td>
-                            </tr>
-                        @empty
-                            <tr><td class="px-2 py-3 text-gray-500" colspan="5">لا توجد إجازات في هذه الفترة.</td></tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </section>
-
-            <section class="rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
-                <h3 class="mb-3 font-semibold">سجل النداءات</h3>
-                <table class="min-w-full text-sm">
-                    <thead><tr><th class="px-2 py-1 text-right">التاريخ</th><th class="px-2 py-1 text-right">النداء</th></tr></thead>
-                    <tbody>
-                        @forelse ($report['callSigns'] as $sign)
-                            <tr class="border-t"><td class="px-2 py-1" dir="ltr">{{ $sign['date'] }}</td><td class="px-2 py-1">{{ $sign['code'] }}</td></tr>
-                        @empty
-                            <tr><td class="px-2 py-3 text-gray-500" colspan="2">لا توجد نداءات مُحتسبة في هذه الفترة.</td></tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </section>
-
-            <section class="rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
-                <h3 class="mb-3 font-semibold">المكافآت المعتمدة</h3>
-                <table class="min-w-full text-sm">
-                    <thead><tr><th class="px-2 py-1 text-right">المكافأة</th><th class="px-2 py-1 text-right">تاريخ الاعتماد</th></tr></thead>
-                    <tbody>
-                        @forelse ($report['rewards'] as $reward)
-                            <tr class="border-t"><td class="px-2 py-1">{{ $reward['rule'] }}</td><td class="px-2 py-1" dir="ltr">{{ $reward['decided'] }}</td></tr>
-                        @empty
-                            <tr><td class="px-2 py-3 text-gray-500" colspan="2">لا توجد مكافآت معتمدة في هذه الفترة.</td></tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </section>
         </div>
     @endif
 </x-filament-panels::page>

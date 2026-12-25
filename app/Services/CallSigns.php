@@ -206,12 +206,13 @@ class CallSigns
     }
 
     /**
-     * Commits every worked shift that has a planned sign and has ended. A shift is counted once per
-     * employee, date and group, however many roster versions it appears in.
+     * Commits every worked shift that has a planned sign and has ended. Only the version in use counts, because a
+     * shift on an older one may have become a leave since. A shift is counted once per employee, date and group.
      */
     public function commitWorked(CarbonImmutable $now): int
     {
         $due = RosterEntry::query()
+            ->whereIn('roster_version_id', RosterVersion::currentIds())
             ->working()
             ->whereNotNull('call_sign_id')
             ->where('ends_at', '<=', $now->toDateTimeString())

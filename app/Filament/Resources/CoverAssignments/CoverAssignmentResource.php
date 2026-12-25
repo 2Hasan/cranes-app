@@ -74,7 +74,7 @@ class CoverAssignmentResource extends Resource
                 TextColumn::make('employee.full_name')->label('الموظف')->searchable(),
                 TextColumn::make('group.name')->label('المجموعة'),
                 TextColumn::make('shiftType.name')->label('النوبة'),
-                TextColumn::make('work_date')->label('التاريخ')->date('Y-m-d')->sortable(),
+                TextColumn::make('work_date')->label('التاريخ')->date('j/n/Y')->sortable(),
                 TextColumn::make('hours')->label('الساعات')->numeric(decimalPlaces: 2),
                 TextColumn::make('reason')->label('السبب')->wrap(),
                 TextColumn::make('status')
@@ -86,6 +86,7 @@ class CoverAssignmentResource extends Resource
                 ...self::reportActions(),
                 Action::make('request')
                     ->label('طلب تغطية')
+                    ->modalSubmitActionLabel('إرسال الطلب')
                     ->visible(fn (): bool => auth()->user()?->can('cover.manage') ?? false)
                     ->schema([
                         Select::make('employee_id')
@@ -135,6 +136,7 @@ class CoverAssignmentResource extends Resource
                     }),
                 Action::make('suggest')
                     ->label('مقترحون للتغطية')
+                    ->modalSubmitActionLabel('عرض المقترحين')
                     ->color('gray')
                     ->visible(fn (): bool => auth()->user()?->can('cover.manage') ?? false)
                     ->schema([
@@ -197,6 +199,7 @@ class CoverAssignmentResource extends Resource
                     }),
                 Action::make('reject')
                     ->label('رفض')
+                    ->modalSubmitActionLabel('رفض')
                     ->color('danger')
                     ->visible(fn (CoverAssignment $record): bool => $record->status === CoverAssignment::STATUS_REQUESTED
                         && (auth()->user()?->can('cover.manage') ?? false))
@@ -243,6 +246,7 @@ class CoverAssignmentResource extends Resource
         return [
             Action::make('reportPdf')
                 ->label('تقرير التغطية PDF')
+                ->modalSubmitActionLabel('تنزيل التقرير')
                 ->color('gray')
                 ->visible(fn (): bool => auth()->user()?->can('cover.manage') ?? false)
                 ->schema($period())
@@ -253,7 +257,7 @@ class CoverAssignmentResource extends Resource
 
                     $pdf = app(TabularReportPdf::class)->render(
                         'تقرير التغطية والعمل الإضافي',
-                        $from->toDateString().' – '.$to->toDateString(),
+                        'من '.$from->format('j/n/Y').' إلى '.$to->format('j/n/Y'),
                         $report['headings'],
                         $report['rows'],
                     );
@@ -264,6 +268,7 @@ class CoverAssignmentResource extends Resource
                 }),
             Action::make('reportExcel')
                 ->label('تقرير التغطية Excel')
+                ->modalSubmitActionLabel('تنزيل التقرير')
                 ->color('gray')
                 ->visible(fn (): bool => auth()->user()?->can('cover.manage') ?? false)
                 ->schema($period())

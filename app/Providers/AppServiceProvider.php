@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Models\TireReturn;
 use App\Observers\TireReturnObserver;
+use Filament\Forms\Components\DatePicker;
 use Filament\Tables\Table;
 use Illuminate\Support\ServiceProvider;
 
@@ -27,5 +28,8 @@ class AppServiceProvider extends ServiceProvider
 
         // Tables read as cards on phones: every column and row action stays visible without sideways scrolling.
         Table::configureUsing(fn (Table $table): Table => $table->stackedOnMobile());
+
+        // A chosen date reads as the tables and the rosters write it. The value itself is not changed.
+        DatePicker::configureUsing(fn (DatePicker $picker): DatePicker => $picker->displayFormat('j/n/Y'));
     }
 }

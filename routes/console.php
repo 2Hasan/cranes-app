@@ -40,10 +40,10 @@ Artisan::command('leave:mark-taken', function (LeaveRequests $leaves) {
 Schedule::command('leave:mark-taken')->dailyAt('00:30');
 
 Artisan::command('leave:accrue-annual', function (LeaveLedger $ledger) {
-    $credited = $ledger->accrueYearForAll((int) now()->year);
+    $credited = $ledger->accrueYearForAll($ledger->leaveYear(now()->toImmutable()));
 
     $this->info("Annual leave credited to {$credited} employee(s).");
-})->purpose('Credit each active employee the annual leave of the current year, once');
+})->purpose('Credit each active employee the annual leave of the current leave year, once');
 
 // Early in the day, so the year's entitlement is in place before the day's leave decisions.
 Schedule::command('leave:accrue-annual')->dailyAt('00:20');

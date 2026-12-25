@@ -6,6 +6,7 @@ use App\Enums\AdminNavigation;
 use App\Enums\EmployeeStatus;
 use App\Filament\Resources\WorkGroups\Pages\ManageWorkGroups;
 use App\Models\Employee;
+use App\Models\EmployeeGroupAssignment;
 use App\Models\GroupMinStaff;
 use App\Models\PatternVersion;
 use App\Models\ShiftType;
@@ -15,6 +16,7 @@ use App\Services\PatternAssignments;
 use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Placeholder;
@@ -90,19 +92,21 @@ class WorkGroupResource extends Resource
                     ->boolean(),
             ])
             ->recordActions([
-                EditAction::make()
-                    ->label('تعديل')
-                    ->visible(fn (): bool => auth()->user()?->can('groups.manage') ?? false),
                 Action::make('members')
                     ->label('الأعضاء')
+                    ->modalHeading(fn (WorkGroup $record): string => 'أعضاء '.$record->name)
                     ->color('gray')
                     ->visible(fn (): bool => auth()->user()?->can('groups.manage') ?? false)
                     ->schema(fn (WorkGroup $record): array => [
                         Placeholder::make('current')
                             ->label('الأعضاء الحاليون')
                             ->content(fn (): string => self::membersText($record)),
+                        Placeholder::make('upcoming')
+                            ->label('ينضمون لاحقاً')
+                            ->content(fn (): string => self::upcomingText($record))
+                            ->visible(fn (): bool => self::upcomingText($record) !== ''),
                         Select::make('remove_ids')
-                            ->label('أخرج من المجموعة')
+                            ->label('إخراج من المجموعة')
                             ->multiple()
                             ->searchable()
                             ->options(fn (): array => self::currentMemberOptions($record))
@@ -112,11 +116,11 @@ class WorkGroupResource extends Resource
                             ->native(false)
                             ->default(now()),
                         Select::make('employee_ids')
-                            ->label('أضف موظفين')
+                            ->label('إضافة موظفين')
                             ->multiple()
                             ->searchable()
                             ->options(fn (): array => self::availableEmployees())
-                            ->helperText('تظهر هنا نوبات فعّالة ليست في مجموعة حالياً.'),
+                            ->helperText('يظهر هنا موظفو النوبات الذين ليسوا في مجموعة حالياً.'),
                         DatePicker::make('starts_on')
                             ->label('يبدأ التعيين من')
                             ->native(false)
@@ -211,39 +215,44 @@ class WorkGroupResource extends Resource
 
                         Notification::make()->title('تم تعيين نمط الدوام')->success()->send();
                     }),
-                Action::make('minimums')
-                    ->label('الحد الأدنى')
-                    ->visible(fn (): bool => auth()->user()?->can('groups.manage') ?? false)
-                    ->schema(function (WorkGroup $record): array {
-                        $current = GroupMinStaff::query()->where('work_group_id', $record->getKey())->pluck('minimum', 'shift_type_id');
+                ActionGroup::make([
+                    EditAction::make()
+                        ->label('تعديل')
+                        ->visible(fn (): bool => auth()->user()?->can('groups.manage') ?? false),
+                    Action::make('minimums')
+                        ->label('الحد الأدنى')
+                        ->visible(fn (): bool => auth()->user()?->can('groups.manage') ?? false)
+                        ->schema(function (WorkGroup $record): array {
+                            $current = GroupMinStaff::query()->where('work_group_id', $record->getKey())->pluck('minimum', 'shift_type_id');
 
-                        return ShiftType::query()
-                            ->where('is_active', true)
-                            ->orderBy('starts_at')
-                            ->get()
-                            ->map(fn (ShiftType $shift): TextInput => TextInput::make('min_'.$shift->getKey())
-                                ->label('الحد الأدنى في '.$shift->name)
-                                ->numeric()
-                                ->minValue(0)
-                                ->default($current[$shift->getKey()] ?? 0))
-                            ->all();
-                    })
-                    ->action(function (WorkGroup $record, array $data): void {
-                        $minimums = [];
+                            return ShiftType::query()
+                                ->where('is_active', true)
+                                ->orderBy('starts_at')
+                                ->get()
+                                ->map(fn (ShiftType $shift): TextInput => TextInput::make('min_'.$shift->getKey())
+                                    ->label('الحد الأدنى في '.$shift->name)
+                                    ->numeric()
+                                    ->minValue(0)
+                                    ->default($current[$shift->getKey()] ?? 0))
+                                ->all();
+                        })
+                        ->action(function (WorkGroup $record, array $data): void {
+                            $minimums = [];
 
-                        foreach ($data as $key => $value) {
-                            if (str_starts_with($key, 'min_')) {
-                                $minimums[(int) substr($key, 4)] = (int) $value;
+                            foreach ($data as $key => $value) {
+                                if (str_starts_with($key, 'min_')) {
+                                    $minimums[(int) substr($key, 4)] = (int) $value;
+                                }
                             }
-                        }
 
-                        app(PatternAssignments::class)->setMinimums($record, $minimums);
+                            app(PatternAssignments::class)->setMinimums($record, $minimums);
 
-                        Notification::make()->title('تم حفظ الحد الأدنى')->success()->send();
-                    }),
+                            Notification::make()->title('تم حفظ الحد الأدنى')->success()->send();
+                        }),
+                ]),
             ])
             ->emptyStateHeading('لا توجد مجموعات بعد')
-            ->emptyStateDescription('المجموعة فريق له جدول واحد. أنشئ مجموعة، ثم عيّن لها نمط دوام من زر «نمط الدوام».')
+            ->emptyStateDescription('المجموعة فريق يعمل على النوبة نفسها، ويجمع جدول النوبات كل المجموعات. أنشئ المجموعات، ثم أضف أعضاء كل مجموعة من زر «الأعضاء».')
             ->emptyStateIcon(Heroicon::OutlinedUserGroup);
     }
 
@@ -292,6 +301,19 @@ class WorkGroupResource extends Resource
             ->pluck('full_name');
 
         return $names->isEmpty() ? 'لا يوجد أعضاء بعد.' : $names->implode('، ');
+    }
+
+    /** Those assigned to the group from a later day, each with that day. They are on its rosters from then on. */
+    private static function upcomingText(WorkGroup $group): string
+    {
+        return $group->assignments()
+            ->whereDate('starts_on', '>', now()->toDateString())
+            ->whereHas('employee')
+            ->with('employee')
+            ->orderBy('starts_on')
+            ->get()
+            ->map(fn (EmployeeGroupAssignment $assignment): string => $assignment->employee->full_name.' (من '.$assignment->starts_on->format('j/n/Y').')')
+            ->implode('، ');
     }
 
     public static function getPages(): array

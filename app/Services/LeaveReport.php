@@ -12,16 +12,20 @@ use Illuminate\Support\Collection;
  */
 class LeaveReport
 {
+    public function __construct(private LeaveRequests $requests) {}
+
     /**
      * @return array{headings: list<string>, rows: list<list<string|int|float>>}
      */
     public function build(CarbonImmutable $from, CarbonImmutable $to): array
     {
         $leavesByEmployee = LeaveRequest::query()
-            ->with('leaveType')
+            ->with(['employee', 'leaveType'])
             ->whereIn('status', [LeaveRequest::STATUS_APPROVED, LeaveRequest::STATUS_TAKEN])
             ->overlapping($from, $to)
             ->get()
+            // Only the days inside the period, so a leave across two months is not counted whole in both.
+            ->each(fn (LeaveRequest $leave) => $leave->setAttribute('days', $this->requests->daysWithin($leave, $from, $to)))
             ->groupBy('employee_id');
 
         $rows = Employee::query()

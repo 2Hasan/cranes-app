@@ -54,7 +54,7 @@ class HrReportPage extends Page
         return $schema->components([
             DatePicker::make('from')->label('من')->native(false)->live()->required(),
             DatePicker::make('to')->label('إلى')->native(false)->live()->required(),
-        ])->statePath('data');
+        ])->columns(['default' => 1, 'sm' => 2])->statePath('data');
     }
 
     /** @return list<array<string, string|int|float>> */
@@ -82,6 +82,7 @@ class HrReportPage extends Page
                 }),
             Action::make('excel')
                 ->label('تصدير Excel')
+                ->color('gray')
                 ->icon('heroicon-o-arrow-down-tray')
                 ->action(fn () => Excel::download(
                     new HrReportExport($this->from(), $this->to()),

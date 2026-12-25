@@ -6,6 +6,9 @@ use App\Models\GroupPattern;
 use App\Models\Pattern;
 use App\Models\PatternStep;
 use App\Models\PatternVersion;
+use App\Models\Roster;
+use App\Models\RosterEntry;
+use App\Models\RosterVersion;
 use App\Models\ShiftType;
 use App\Models\User;
 use App\Models\WorkGroup;
@@ -87,7 +90,8 @@ class GroupRotation
         $options = [];
 
         foreach ($names as $index => $name) {
-            $options[$index + 1] = $counts[$name] > 1 ? $name.' ('.($index + 1).')' : $name;
+            $title = RosterEntry::offTitle($name);
+            $options[$index + 1] = $counts[$name] > 1 ? $title.' ('.($index + 1).')' : $title;
         }
 
         return $options;
@@ -121,24 +125,23 @@ class GroupRotation
     }
 
     /**
-     * Puts each group on its place from the first day (from today, when that day has passed). A group already there is
-     * left as it is, with any change scheduled for later. A group that moves loses its later changes.
+     * Puts each group on its place from the first day of a period, or from the first one its approved rosters leave
+     * open. A group already there is left as it is, with any change scheduled for later. A group that moves loses the
+     * changes scheduled for later, up to its next roster, which keeps the arrangement it was made on.
      *
      * @param  array<int, int|string|null>  $chosen  Places by group id; a group left out keeps the one places() gives it.
      * @return list<string> What the user should know about the arrangement.
      */
-    public function arrange(int|string $cycle, array $chosen, CarbonImmutable $from, ?User $by = null): array
+    public function arrange(int|string $cycle, array $chosen, CarbonImmutable $from, CarbonImmutable $to, ?User $by = null): array
     {
-        return DB::transaction(function () use ($cycle, $chosen, $from, $by): array {
+        return DB::transaction(function () use ($cycle, $chosen, $from, $to, $by): array {
             $groups = $this->groups();
 
             if ($groups->isEmpty()) {
                 return [];
             }
 
-            $version = $cycle === self::STANDARD
-                ? $this->standardVersion($this->latestVersions()) ?? $this->createStandard()
-                : PatternVersion::query()->with('steps.shiftType')->findOrFail($cycle);
+            $version = $this->versionOf($cycle);
             $count = $version->steps->count();
 
             $places = $this->places($version->getKey(), $from);
@@ -149,33 +152,63 @@ class GroupRotation
                 }
             }
 
-            $startsOn = $from->max(CarbonImmutable::today());
-
             foreach ($groups as $group) {
-                $this->move($group, $version, $from->subDays($places[$group->getKey()] - 1), $startsOn, $count, $by);
+                $this->move($group, $version, $from->subDays($places[$group->getKey()] - 1), $from, $to, $by);
             }
 
             $shared = $groups->filter(fn (WorkGroup $group): bool => count(array_keys($places, $places[$group->getKey()], true)) > 1);
 
             return $groups->count() <= $count && $shared->isNotEmpty()
-                ? ['على نفس الترتيب: '.$shared->pluck('name')->implode('، ').'، فتبقى نوبة بلا أحد.']
+                ? ['على الترتيب نفسه: '.$shared->pluck('name')->implode('، ').'، فتبقى نوبة بلا موظفين.']
                 : [];
         });
     }
 
-    private function move(WorkGroup $group, PatternVersion $version, CarbonImmutable $anchor, CarbonImmutable $startsOn, int $count, ?User $by): void
+    /**
+     * Puts the groups that have no pattern at all on the next free places of the cycle the others follow, so a group
+     * added after a roster was made can join it. The others stay where they are.
+     */
+    public function placeNew(CarbonImmutable $from, CarbonImmutable $to, ?User $by = null): void
     {
-        $inForce = $this->inForce($group, $startsOn);
+        DB::transaction(function () use ($from, $to, $by): void {
+            $new = $this->groups()->reject(fn (WorkGroup $group): bool => GroupPattern::query()->where('work_group_id', $group->getKey())->exists());
 
-        if ($inForce !== null && $inForce->pattern_version_id === $version->getKey()
-            && (int) $anchor->diffInDays(CarbonImmutable::instance($inForce->anchor_date), false) % $count === 0) {
+            if ($new->isEmpty()) {
+                return;
+            }
+
+            $version = $this->versionOf($this->defaultCycle());
+            $places = $this->places($version->getKey(), $from);
+
+            foreach ($new as $group) {
+                $this->move($group, $version, $from->subDays($places[$group->getKey()] - 1), $from, $to, $by);
+            }
+        });
+    }
+
+    private function versionOf(int|string $cycle): PatternVersion
+    {
+        return $cycle === self::STANDARD
+            ? $this->standardVersion($this->latestVersions()) ?? $this->createStandard()
+            : PatternVersion::query()->with('steps.shiftType')->findOrFail($cycle);
+    }
+
+    private function move(WorkGroup $group, PatternVersion $version, CarbonImmutable $anchor, CarbonImmutable $from, CarbonImmutable $to, ?User $by): void
+    {
+        $startsOn = $this->firstOpenDay($group, $from, $to);
+
+        if ($startsOn->gt($to) || $this->follows($this->inForce($group, $startsOn), $version, $anchor)) {
             return;
         }
+
+        $nextRoster = $this->nextRosterStart($group, $to);
+        $keptByNext = $nextRoster === null ? null : $this->intended($group, $nextRoster);
 
         // Changes scheduled for later belonged to the old arrangement, and would undo this one when their day came.
         $later = GroupPattern::query()
             ->where('work_group_id', $group->getKey())
             ->whereDate('starts_on', '>', $startsOn->toDateString())
+            ->when($nextRoster !== null, fn ($patterns) => $patterns->whereDate('starts_on', '<', $nextRoster->toDateString()))
             ->get();
 
         foreach ($later as $scheduled) {
@@ -187,12 +220,55 @@ class GroupRotation
             $scheduled->delete();
         }
 
-        $this->assignments->assignGroup($group, $version, $anchor, $startsOn, $by, 'توزيع المجموعات عند إنشاء الجدول');
+        $this->assignments->assignGroup($group, $version, $anchor, $startsOn, $by, 'ترتيب المجموعات عند إنشاء الجدول', forBegunPeriod: true);
+
+        // Whoever is added to the next roster later has to follow the arrangement it was made on.
+        if ($keptByNext !== null && ! $keptByNext->starts_on->isSameDay($nextRoster)) {
+            $this->assignments->assignGroup(
+                $group,
+                $keptByNext->version,
+                CarbonImmutable::instance($keptByNext->anchor_date),
+                $nextRoster,
+                $by,
+                'يبقى الجدول التالي على ترتيبه',
+                forBegunPeriod: true,
+            );
+        }
+    }
+
+    private function follows(?GroupPattern $assignment, PatternVersion $version, CarbonImmutable $anchor): bool
+    {
+        return $assignment !== null
+            && $assignment->pattern_version_id === $version->getKey()
+            && (int) $anchor->diffInDays(CarbonImmutable::instance($assignment->anchor_date), false) % $version->steps->count() === 0;
+    }
+
+    /** The first day of a period after the group's approved rosters in it: those keep the pattern they were made on. */
+    private function firstOpenDay(WorkGroup $group, CarbonImmutable $from, CarbonImmutable $to): CarbonImmutable
+    {
+        $approvedUntil = Roster::query()
+            ->where('work_group_id', $group->getKey())
+            ->whereDate('period_start', '<=', $to->toDateString())
+            ->whereDate('period_end', '>=', $from->toDateString())
+            ->whereHas('versions', fn ($versions) => $versions->where('status', RosterVersion::STATUS_APPROVED))
+            ->max('period_end');
+
+        return $approvedUntil === null ? $from : CarbonImmutable::parse($approvedUntil)->startOfDay()->addDay()->max($from);
+    }
+
+    private function nextRosterStart(WorkGroup $group, CarbonImmutable $after): ?CarbonImmutable
+    {
+        $start = Roster::query()
+            ->where('work_group_id', $group->getKey())
+            ->whereDate('period_start', '>', $after->toDateString())
+            ->min('period_start');
+
+        return $start === null ? null : CarbonImmutable::parse($start)->startOfDay();
     }
 
     private function currentPlace(WorkGroup $group, int|string $cycle, CarbonImmutable $from, int $count): ?int
     {
-        $assignment = $this->intended($group, $from->max(CarbonImmutable::today()));
+        $assignment = $this->intended($group, $from);
 
         if ($assignment === null || (string) $assignment->pattern_version_id !== (string) $cycle) {
             return null;

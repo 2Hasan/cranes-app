@@ -67,12 +67,12 @@ class LeaveCalendarPage extends Page
                 ->live()
                 ->required(),
             Select::make('group_id')
-                ->label('المجموعة (اختياري، لعرض الحد المتزامن)')
+                ->label('المجموعة')
                 ->options(fn (): array => WorkGroup::query()->orderBy('name')->pluck('name', 'id')->all())
                 ->placeholder('كل المجموعات')
                 ->live()
                 ->searchable(),
-        ])->statePath('data');
+        ])->columns(['default' => 1, 'sm' => 3])->statePath('data');
     }
 
     /** @return array{month: string, limit: ?int, days: list<array<string, mixed>>} */

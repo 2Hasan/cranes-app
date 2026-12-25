@@ -3,8 +3,8 @@
 namespace App\Services;
 
 /**
- * The day sheet's table, shared by the daily sheet and the roster's day view: the lines of the grid, the call-sign text,
- * and the blank lines the printed sheet keeps under the people.
+ * The day sheet's table: the lines of the grid, the call-sign text, and the blank lines the printed sheet keeps under
+ * the people.
  */
 class SheetLayout
 {
@@ -30,6 +30,32 @@ class SheetLayout
 
         for ($line = 0; $line < $lineCount; $line++) {
             $lines[] = array_map(fn (array $column): mixed => $column[$line] ?? null, $columns);
+        }
+
+        return $lines;
+    }
+
+    /**
+     * The sheet as it is printed: the people of each shift, and after a blank line those away from it, with one more
+     * blank line under them.
+     *
+     * @template T
+     *
+     * @param  list<list<T>>  $people  Those on each shift, in column order.
+     * @param  list<list<T>>  $away  Those away from each shift.
+     * @return list<list<T|null>>
+     */
+    public static function sheet(array $people, array $away): array
+    {
+        $lines = self::lines($people, 0);
+        $blank = array_fill(0, max(1, count($people)), null);
+
+        if (array_filter($away) !== []) {
+            $lines = [...$lines, ...($lines === [] ? [] : [$blank]), ...self::lines($away, 0), $blank];
+        }
+
+        while (count($lines) < self::MIN_LINES) {
+            $lines[] = $blank;
         }
 
         return $lines;

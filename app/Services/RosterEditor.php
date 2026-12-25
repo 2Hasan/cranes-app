@@ -34,7 +34,8 @@ class RosterEditor
 
             $this->applyShift($entry, $shift, $offLabel);
 
-            if ($wasLeave) {
+            // Someone on a day off inside their leave is on leave too, so being given a shift ends it as well.
+            if ($wasLeave || $entry->isWorking()) {
                 $this->cancelApprovedLeave($entry, $reason);
             }
 
@@ -67,11 +68,11 @@ class RosterEditor
             $this->applyShift($first, $secondShift, $secondOffLabel);
             $this->applyShift($second, $firstShift, $firstOffLabel);
 
-            if ($firstWasLeave) {
+            if ($firstWasLeave || $first->isWorking()) {
                 $this->cancelApprovedLeave($first, $reason);
             }
 
-            if ($secondWasLeave) {
+            if ($secondWasLeave || $second->isWorking()) {
                 $this->cancelApprovedLeave($second, $reason);
             }
         });
@@ -172,7 +173,7 @@ class RosterEditor
             if ($this->rules->hasBlock($findings)) {
                 $messages = collect($findings)
                     ->where('severity', RestRuleEngine::SEVERITY_BLOCK)
-                    ->map(fn (array $finding): string => $finding['employee'].' يوم '.$finding['date'].': '.$finding['message'])
+                    ->map(fn (array $finding): string => $finding['employee'].' يوم '.CarbonImmutable::parse($finding['date'])->format('j/n').': '.$finding['message'])
                     ->values()
                     ->all();
 

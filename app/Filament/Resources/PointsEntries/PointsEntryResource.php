@@ -11,6 +11,7 @@ use App\Services\PointsService;
 use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -58,7 +59,7 @@ class PointsEntryResource extends Resource
                 TextColumn::make('employee.full_name')->label('الموظف')->searchable(),
                 TextColumn::make('task.name')->label('المهمة')->placeholder('—'),
                 TextColumn::make('points')->label('النقاط')->numeric(),
-                TextColumn::make('operation_date')->label('التاريخ')->date('Y-m-d'),
+                TextColumn::make('operation_date')->label('التاريخ')->date('j/n/Y'),
                 TextColumn::make('reference')->label('المرجع')->placeholder('—'),
                 TextColumn::make('status')
                     ->label('الحالة')
@@ -112,71 +113,6 @@ class PointsEntryResource extends Resource
                     }),
             ])
             ->recordActions([
-                Action::make('editEntry')
-                    ->label('تعديل')
-                    ->color('gray')
-                    ->visible(fn (PointsLedgerEntry $record): bool => $record->kind === PointsLedgerEntry::KIND_EARN
-                        && str_starts_with((string) $record->idempotency_key, 'manual:')
-                        && $record->status !== PointsLedgerEntry::STATUS_REJECTED
-                        && ! PointsLedgerEntry::query()->where('idempotency_key', 'reverse:'.$record->idempotency_key)->exists()
-                        && (auth()->user()?->can('points.manage') ?? false))
-                    ->fillForm(fn (PointsLedgerEntry $record): array => [
-                        'points_task_id' => $record->points_task_id,
-                        'operation_date' => $record->operation_date->toDateString(),
-                        'note' => $record->note,
-                    ])
-                    ->schema([
-                        Select::make('points_task_id')
-                            ->label('المهمة')
-                            ->options(fn (): array => PointsTask::query()->where('is_active', true)->where('source', 'manual')->pluck('name', 'id')->all())
-                            ->required(),
-                        DatePicker::make('operation_date')->label('تاريخ التنفيذ')->native(false)->required(),
-                        Textarea::make('note')->label('ملاحظة')->maxLength(500),
-                    ])
-                    ->requiresConfirmation()
-                    ->modalDescription('تُلغى الإضافة السابقة بإضافة عكسية (أو تُرفض إن كانت معلقة)، وتُنشأ إضافة جديدة بانتظار الاعتماد.')
-                    ->action(function (PointsLedgerEntry $record, array $data): void {
-                        try {
-                            app(PointsService::class)->correctManual(
-                                $record,
-                                PointsTask::query()->findOrFail($data['points_task_id']),
-                                CarbonImmutable::parse($data['operation_date']),
-                                $data['note'] ?? null,
-                                auth()->user(),
-                            );
-                        } catch (ValidationException $exception) {
-                            Notification::make()->title('لم تُعدَّل الإضافة')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
-
-                            return;
-                        }
-
-                        Notification::make()->title('تم تعديل الإضافة، والجديدة بانتظار الاعتماد')->success()->send();
-                    }),
-                Action::make('deleteEntry')
-                    ->label('حذف')
-                    ->color('danger')
-                    ->visible(fn (PointsLedgerEntry $record): bool => $record->kind === PointsLedgerEntry::KIND_EARN
-                        && $record->status !== PointsLedgerEntry::STATUS_REJECTED
-                        && ! PointsLedgerEntry::query()->where('idempotency_key', 'reverse:'.$record->idempotency_key)->exists()
-                        && (auth()->user()?->can('points.approve') ?? false))
-                    ->requiresConfirmation()
-                    ->modalDescription('الإضافة تبقى في السجل ويُلغى أثرها بإضافة عكسية. الإضافة المعلّقة تُرفض مباشرة.')
-                    ->schema([
-                        Textarea::make('reason')->label('سبب الحذف')->required()->maxLength(500),
-                    ])
-                    ->action(function (PointsLedgerEntry $record, array $data): void {
-                        $wasPending = $record->status === PointsLedgerEntry::STATUS_PENDING;
-
-                        $reversal = app(PointsService::class)->reverseEarn($record->idempotency_key, auth()->user(), $data['reason']);
-
-                        if (! $wasPending && $reversal === null) {
-                            Notification::make()->title('هذه الإضافة عُكست من قبل')->warning()->send();
-
-                            return;
-                        }
-
-                        Notification::make()->title($wasPending ? 'تم رفض الإضافة المعلّقة' : 'تم حذف الإضافة بإضافة عكسية')->success()->send();
-                    }),
                 Action::make('approve')
                     ->label('اعتماد')
                     ->color('success')
@@ -189,6 +125,7 @@ class PointsEntryResource extends Resource
                     }),
                 Action::make('reject')
                     ->label('رفض')
+                    ->modalSubmitActionLabel('رفض')
                     ->color('danger')
                     ->visible(fn (PointsLedgerEntry $record): bool => $record->status === PointsLedgerEntry::STATUS_PENDING
                         && (auth()->user()?->can('points.approve') ?? false))
@@ -206,6 +143,73 @@ class PointsEntryResource extends Resource
 
                         Notification::make()->title('تم رفض الإضافة')->success()->send();
                     }),
+                ActionGroup::make([
+                    Action::make('editEntry')
+                        ->label('تعديل')
+                        ->color('gray')
+                        ->visible(fn (PointsLedgerEntry $record): bool => $record->kind === PointsLedgerEntry::KIND_EARN
+                            && str_starts_with((string) $record->idempotency_key, 'manual:')
+                            && $record->status !== PointsLedgerEntry::STATUS_REJECTED
+                            && ! PointsLedgerEntry::query()->where('idempotency_key', 'reverse:'.$record->idempotency_key)->exists()
+                            && (auth()->user()?->can('points.manage') ?? false))
+                        ->fillForm(fn (PointsLedgerEntry $record): array => [
+                            'points_task_id' => $record->points_task_id,
+                            'operation_date' => $record->operation_date->toDateString(),
+                            'note' => $record->note,
+                        ])
+                        ->schema([
+                            Select::make('points_task_id')
+                                ->label('المهمة')
+                                ->options(fn (): array => PointsTask::query()->where('is_active', true)->where('source', 'manual')->pluck('name', 'id')->all())
+                                ->required(),
+                            DatePicker::make('operation_date')->label('تاريخ التنفيذ')->native(false)->required(),
+                            Textarea::make('note')->label('ملاحظة')->maxLength(500),
+                        ])
+                        ->requiresConfirmation()
+                        ->modalDescription('تُلغى الإضافة السابقة بإضافة عكسية (أو تُرفض إن كانت معلقة)، وتُنشأ إضافة جديدة بانتظار الاعتماد.')
+                        ->action(function (PointsLedgerEntry $record, array $data): void {
+                            try {
+                                app(PointsService::class)->correctManual(
+                                    $record,
+                                    PointsTask::query()->findOrFail($data['points_task_id']),
+                                    CarbonImmutable::parse($data['operation_date']),
+                                    $data['note'] ?? null,
+                                    auth()->user(),
+                                );
+                            } catch (ValidationException $exception) {
+                                Notification::make()->title('لم تُعدَّل الإضافة')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
+
+                                return;
+                            }
+
+                            Notification::make()->title('تم تعديل الإضافة، والجديدة بانتظار الاعتماد')->success()->send();
+                        }),
+                    Action::make('deleteEntry')
+                        ->label('حذف')
+                        ->color('danger')
+                        ->visible(fn (PointsLedgerEntry $record): bool => $record->kind === PointsLedgerEntry::KIND_EARN
+                            && $record->status !== PointsLedgerEntry::STATUS_REJECTED
+                            && ! PointsLedgerEntry::query()->where('idempotency_key', 'reverse:'.$record->idempotency_key)->exists()
+                            && (auth()->user()?->can('points.approve') ?? false))
+                        ->requiresConfirmation()
+                        ->modalDescription('الإضافة تبقى في السجل ويُلغى أثرها بإضافة عكسية. الإضافة المعلّقة تُرفض مباشرة.')
+                        ->schema([
+                            Textarea::make('reason')->label('سبب الحذف')->required()->maxLength(500),
+                        ])
+                        ->action(function (PointsLedgerEntry $record, array $data): void {
+                            $wasPending = $record->status === PointsLedgerEntry::STATUS_PENDING;
+
+                            $reversal = app(PointsService::class)->reverseEarn($record->idempotency_key, auth()->user(), $data['reason']);
+
+                            if (! $wasPending && $reversal === null) {
+                                Notification::make()->title('هذه الإضافة عُكست من قبل')->warning()->send();
+
+                                return;
+                            }
+
+                            Notification::make()->title($wasPending ? 'تم رفض الإضافة المعلّقة' : 'تم حذف الإضافة بإضافة عكسية')->success()->send();
+                        }),
+                ]),
             ]);
     }
 

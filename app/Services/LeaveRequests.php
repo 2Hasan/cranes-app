@@ -11,6 +11,7 @@ use App\Models\RosterEntry;
 use App\Models\RosterVersion;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -106,13 +107,15 @@ class LeaveRequests
             throw ValidationException::withMessages(['status' => 'لا يمكن اعتماد طلب بهذه الحالة.']);
         }
 
+        $this->refuseWrongApprover($request, $by);
+
         $type = $request->leaveType;
 
         $warnings = $this->availability->warnings($request);
 
         if ($warnings !== [] && blank($exceptionReason)) {
             throw ValidationException::withMessages([
-                'exception_reason' => 'الاعتماد يخالف '.count($warnings).' قيداً. اكتب سبب الاستثناء.',
+                'exception_reason' => collect($warnings)->pluck('message')->implode(' ').' اكتب سبب الاستثناء للاعتماد.',
             ]);
         }
 
@@ -159,6 +162,8 @@ class LeaveRequests
             throw ValidationException::withMessages(['status' => 'لا يمكن رفض طلب بهذه الحالة.']);
         }
 
+        $this->refuseWrongApprover($request, $by);
+
         if (blank($reason)) {
             throw ValidationException::withMessages(['decision_reason' => 'اكتب سبب الرفض.']);
         }
@@ -177,6 +182,13 @@ class LeaveRequests
 
             return $request;
         });
+    }
+
+    private function refuseWrongApprover(LeaveRequest $request, User $by): void
+    {
+        if (! $request->leaveType->canBeDecidedBy($by)) {
+            throw ValidationException::withMessages(['status' => $request->leaveType->label().' يعتمدها مدير النظام فقط.']);
+        }
     }
 
     /**
@@ -242,19 +254,46 @@ class LeaveRequests
         return $due->count();
     }
 
-    /**
-     * Working days in the period, from the employee's roster. Without a roster, calendar days.
-     */
+    /** What a leave costs: the shifts it takes, or its calendar days when it takes none. */
     public function workingDays(Employee $employee, CarbonImmutable $startsOn, CarbonImmutable $endsOn): int
     {
-        $scheduled = RosterEntry::query()
+        return $this->shiftDays($employee, $startsOn, $endsOn) ?: (int) $startsOn->diffInDays($endsOn) + 1;
+    }
+
+    /** The part of a leave's days that falls in a period, so a leave across two months is not counted whole in both. */
+    public function daysWithin(LeaveRequest $leave, CarbonImmutable $from, CarbonImmutable $to): int
+    {
+        $startsOn = CarbonImmutable::instance($leave->starts_on);
+        $endsOn = CarbonImmutable::instance($leave->ends_on);
+
+        if ($leave->hours !== null || ($startsOn->gte($from) && $endsOn->lte($to))) {
+            return (int) $leave->days;
+        }
+
+        $first = $startsOn->max($from);
+        $last = $endsOn->min($to);
+
+        return $this->shiftDays($leave->employee, $startsOn, $endsOn) === 0
+            ? (int) $first->diffInDays($last) + 1
+            : $this->shiftDays($leave->employee, $first, $last);
+    }
+
+    /** The days with a shift on the employee's roster, and the days no roster reaches yet, which count in full. */
+    private function shiftDays(Employee $employee, CarbonImmutable $from, CarbonImmutable $to): int
+    {
+        $entries = RosterEntry::query()
             ->whereIn('roster_version_id', RosterVersion::currentIds())
             ->where('employee_id', $employee->getKey())
-            ->whereBetween('work_date', [$startsOn->toDateString(), $endsOn->toDateString()])
-            ->where('status', RosterEntry::STATUS_SCHEDULED)
-            ->whereNotNull('shift_type_id')
-            ->count();
+            ->whereDate('work_date', '>=', $from->toDateString())
+            ->whereDate('work_date', '<=', $to->toDateString())
+            ->get(['work_date', 'status', 'shift_type_id'])
+            ->groupBy(fn (RosterEntry $entry): string => $entry->work_date->toDateString());
 
-        return $scheduled > 0 ? $scheduled : (int) $startsOn->diffInDays($endsOn) + 1;
+        $shifts = $entries->filter(fn (Collection $day): bool => $day->contains(
+            fn (RosterEntry $entry): bool => $entry->shift_type_id !== null
+                && in_array($entry->status, [RosterEntry::STATUS_SCHEDULED, RosterEntry::STATUS_LEAVE], true)
+        ));
+
+        return $shifts->count() + (int) $from->diffInDays($to) + 1 - $entries->count();
     }
 }

@@ -7,6 +7,7 @@ use App\Filament\Resources\Cranes\CraneResource;
 use App\Models\Crane;
 use App\Models\Site;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Forms\Components\Select;
 use Filament\Infolists\Components\TextEntry;
@@ -18,6 +19,11 @@ class ViewCrane extends ViewRecord
 {
     protected static string $resource = CraneResource::class;
 
+    public function getTitle(): string
+    {
+        return 'الرافعة '.$this->getRecord()->code;
+    }
+
     public function infolist(Schema $schema): Schema
     {
         return $schema->components([
@@ -28,6 +34,7 @@ class ViewCrane extends ViewRecord
                     Action::make('quickStatus')
                         ->label('تغيير الحالة')
                         ->icon('heroicon-o-arrow-path')
+                        ->color('gray')
                         ->modalHeading('تغيير حالة الرافعة')
                         ->schema([
                             Select::make('status')
@@ -42,6 +49,7 @@ class ViewCrane extends ViewRecord
                     Action::make('quickSite')
                         ->label('تغيير الموقع')
                         ->icon('heroicon-o-map-pin')
+                        ->color('gray')
                         ->modalHeading('تغيير موقع الرافعة')
                         ->schema([
                             Select::make('site_id')
@@ -83,8 +91,14 @@ class ViewCrane extends ViewRecord
                 ->color('gray')
                 ->url(fn (): string => route('cranes.report', $this->getRecord()), shouldOpenInNewTab: true)
                 ->visible(fn (): bool => auth()->user()?->can('report.export') ?? false),
-            DeleteAction::make()
-                ->visible(fn (): bool => auth()->user()?->can('crane.manage') ?? false),
+            ActionGroup::make([
+                DeleteAction::make()
+                    ->visible(fn (): bool => auth()->user()?->can('crane.manage') ?? false),
+            ])
+                ->label('المزيد')
+                ->icon('heroicon-o-ellipsis-horizontal')
+                ->color('gray')
+                ->button(),
         ];
     }
 }

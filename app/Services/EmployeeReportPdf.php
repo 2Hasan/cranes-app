@@ -19,7 +19,7 @@ class EmployeeReportPdf
     {
         $html = View::make('reports.employee-report', [
             'report' => $this->report->build($employee, $from, $to),
-            'generatedAt' => now()->format('Y-m-d H:i'),
+            'generatedAt' => now()->format('j/n/Y H:i'),
         ])->render();
 
         $tempDirectory = storage_path('app/mpdf');
@@ -40,6 +40,12 @@ class EmployeeReportPdf
             'tempDir' => $tempDirectory,
         ]);
 
+        // A plain HTML footer avoids mPDF's default bordered footer table.
+        $mpdf->SetHTMLFooter(
+            '<div style="text-align: center; font-size: 8pt; color: #566774;">'
+            .'تقرير الموظف: '.e($employee->full_name).'   —   صفحة {PAGENO} من {nbpg}'
+            .'</div>'
+        );
         $mpdf->WriteHTML($html);
 
         return $mpdf->Output('', Destination::STRING_RETURN);

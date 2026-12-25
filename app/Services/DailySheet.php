@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\WorkType;
 use App\Models\LeaveRequest;
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
@@ -10,99 +11,72 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
 /**
- * The day's sheet for sharing: the three shifts with names, call signs and groups, then those on rest and on leave.
+ * A day's sheet of all the groups together, laid out as the printed one: a name and a call-sign column for each shift
+ * under its group's letter, then those on leave with the type of leave. The roster page, the shared sheet, its PDF and
+ * the home page all show this one.
  */
 class DailySheet
 {
-    public function __construct(private RosterSelection $selection) {}
+    public function __construct(
+        private RosterSelection $selection,
+        private Schedule $schedule,
+    ) {}
 
     /**
      * The sheet of one day. Only published schedules are on it; with $editing it shows the newest version of each
      * roster instead, drafts included, so the page can change them.
      *
-     * @return array{
-     *     date: string, weekday: string,
-     *     shifts: list<array{id: int, name: string, group: string, people: list<array{entry_id: int, name: string, call_sign: string, group: string, cover: bool}>}>,
-     *     leaves: list<array{entry_id: ?int, name: string, group: string, type: string}>,
-     *     grid: list<list<array{entry_id: int, name: string, code: string, cover: bool, leave: bool}|null>>,
-     *     away: list<array{label: string, groups: string, people: list<array{entry_id: ?int, name: string, code: string, cover: bool, leave: bool}>}>
-     * }
+     * @return array<string, mixed> As {@see days()} gives each one.
      */
     public function build(CarbonImmutable $day, bool $editing = false): array
     {
-        $date = $day->toDateString();
-        $versionIds = $editing ? $this->selection->newest($day, $day)[$date] : RosterVersion::publishedIds();
-
-        $onDay = RosterEntry::query()
-            ->whereDate('work_date', $date)
-            ->whereIn('roster_version_id', $versionIds)
-            ->with(['employee', 'shiftType', 'callSign', 'version.roster.group'])
-            ->get();
-
-        $entries = $onDay->filter(fn (RosterEntry $entry): bool => $entry->isWorking());
-
-        $shifts = ShiftType::query()
-            ->where('is_active', true)
-            ->orderBy('starts_at')
-            ->get()
-            ->map(function (ShiftType $shift) use ($entries): array {
-                $people = $entries
-                    ->where('shift_type_id', $shift->getKey())
-                    ->map(fn (RosterEntry $entry): array => [
-                        'entry_id' => $entry->getKey(),
-                        'name' => $entry->employee->full_name,
-                        'call_sign' => SheetLayout::callSignLabel($entry->callSign?->code),
-                        'group' => $entry->version->roster->group->name,
-                        'cover' => $entry->status === RosterEntry::STATUS_COVER,
-                    ])
-                    ->values();
-
-                return [
-                    'id' => $shift->getKey(),
-                    'name' => $shift->name,
-                    'group' => $people->pluck('group')->unique()->implode('، '),
-                    'people' => $people->all(),
-                ];
-            })
-            ->values()
-            ->all();
-
-        $leaveEntryIds = $onDay->where('status', RosterEntry::STATUS_LEAVE)->pluck('id', 'employee_id');
-
-        $requests = LeaveRequest::query()
-            ->whereIn('status', [LeaveRequest::STATUS_APPROVED, LeaveRequest::STATUS_TAKEN])
-            ->overlapping($day, $day)
-            ->with(['employee', 'leaveType'])
-            ->get();
-
-        $leaves = $requests
-            ->map(fn (LeaveRequest $leave): array => [
-                'entry_id' => $leaveEntryIds->get($leave->employee_id),
-                'name' => $leave->employee->full_name,
-                'group' => '',
-                'type' => $leave->leaveType->name,
-            ])
-            ->values()
-            ->all();
-
-        return [
-            'date' => $date,
-            'weekday' => $day->locale('ar')->translatedFormat('l'),
-            'shifts' => $shifts,
-            'leaves' => $leaves,
-            'grid' => $this->grid($shifts),
-            'away' => $this->away($onDay, $leaves, $requests->pluck('employee_id')),
-        ];
+        return $this->days($editing ? $this->selection->newest($day, $day) : $this->selection->published($day, $day))[0];
     }
 
     /**
-     * The seven days from the given day, each built as build() builds one.
+     * The seven days from the given day.
      *
      * @return list<array<string, mixed>>
      */
     public function week(CarbonImmutable $from, bool $editing = false): array
     {
-        return array_map(fn (int $offset): array => $this->build($from->addDays($offset), $editing), range(0, 6));
+        $to = $from->addDays(6);
+
+        return $this->days($editing ? $this->selection->newest($from, $to) : $this->selection->published($from, $to));
+    }
+
+    /**
+     * A sheet for each date, from the versions on show on it. A cell's code is the call sign, or for someone away the
+     * type of leave.
+     *
+     * @param  array<string, list<int>>  $versionIds  The versions on show, by date.
+     * @return list<array{
+     *     date: string, weekday: string, date_label: string, has_roster: bool,
+     *     shifts: list<array{id: int, code: string, name: string, hours: string, groups: string, people: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool}>, away: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool}>}>,
+     *     lines: list<list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool}|null>>,
+     *     off: list<array{label: string, title: string, groups: string, people: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool}>}>
+     * }>
+     */
+    public function days(array $versionIds): array
+    {
+        if ($versionIds === []) {
+            return [];
+        }
+
+        $dates = array_keys($versionIds);
+        $shifts = ShiftType::query()->where('is_active', true)->orderBy('starts_at')->get();
+        $entries = $this->schedule->entries($versionIds)
+            ->groupBy(fn (RosterEntry $entry): string => $entry->work_date->toDateString());
+        $leaves = $this->schedule->leaves(CarbonImmutable::parse(min($dates)), CarbonImmutable::parse(max($dates)))
+            ->filter(fn (LeaveRequest $leave): bool => $leave->employee?->work_type === WorkType::Shift);
+
+        return array_map(fn (string $date): array => $this->day(
+            CarbonImmutable::parse($date),
+            $entries->get($date, collect()),
+            $leaves->filter(fn (LeaveRequest $leave, string $key): bool => str_ends_with($key, '|'.$date))->values(),
+            $shifts,
+            $versionIds[$date] !== [],
+        ), $dates);
     }
 
     /**
@@ -121,75 +95,123 @@ class DailySheet
     }
 
     /**
-     * Lays the people on shifts out as table lines: one cell per shift, null where that shift has no one left on the line.
-     *
-     * @param  list<array{id: int, name: string, group: string, people: list<array{entry_id: int, name: string, call_sign: string, group: string, cover: bool}>}>  $shifts
-     * @return list<list<array{entry_id: int, name: string, code: string, cover: bool, leave: bool}|null>>
+     * @param  Collection<int, RosterEntry>  $entries  The day's entries.
+     * @param  Collection<int, LeaveRequest>  $leaves  The leaves of the shift staff that cover the day.
+     * @param  Collection<int, ShiftType>  $shifts
+     * @return array<string, mixed>
      */
-    private function grid(array $shifts): array
+    private function day(CarbonImmutable $day, Collection $entries, Collection $leaves, Collection $shifts, bool $hasRoster): array
     {
-        return SheetLayout::lines(array_map(fn (array $shift): array => array_map(
-            fn (array $person): array => [
-                'entry_id' => $person['entry_id'],
-                'name' => $person['name'],
-                'code' => $person['call_sign'],
-                'cover' => $person['cover'],
-                'leave' => false,
-            ],
-            $shift['people'],
-        ), $shifts));
+        $entries = $entries->sortBy([
+            fn (RosterEntry $a, RosterEntry $b): int => ($a->callSign->sort_order ?? PHP_INT_MAX) <=> ($b->callSign->sort_order ?? PHP_INT_MAX),
+            fn (RosterEntry $a, RosterEntry $b): int => $a->employee->full_name <=> $b->employee->full_name,
+        ])->values();
+
+        $columns = $shifts->map(function (ShiftType $shift) use ($entries): array {
+            $planned = $entries->where('shift_type_id', $shift->getKey());
+
+            return [
+                'id' => $shift->getKey(),
+                'code' => $shift->code,
+                'name' => $shift->name,
+                'hours' => substr((string) $shift->starts_at, 0, 5).' – '.substr((string) $shift->ends_at, 0, 5),
+                'groups' => $this->letters($planned),
+                'people' => $planned->filter->isOnShift()->map($this->cell(...))->values()->all(),
+                'away' => $planned->reject->isOnShift()->map($this->cell(...))->values()->all(),
+            ];
+        })->values()->all();
+
+        // Someone on leave with no shift that day has no column of their own, so they go where there is most room.
+        $listed = $entries->whereNotNull('shift_type_id')->pluck('employee_id');
+        $restingOnLeave = $entries->whereNull('shift_type_id')->filter->isOnLeave();
+        $others = $restingOnLeave->map($this->cell(...))->concat(
+            $leaves->reject(fn (LeaveRequest $leave): bool => $listed->contains($leave->employee_id)
+                || $restingOnLeave->contains('employee_id', $leave->employee_id))
+                ->map($this->leaveCell(...)),
+        );
+
+        foreach ($columns === [] ? [] : $others as $cell) {
+            $counts = array_map(fn (array $column): int => count($column['away']), $columns);
+            $columns[array_search(min($counts), $counts, true)]['away'][] = $cell;
+        }
+
+        return [
+            'date' => $day->toDateString(),
+            'weekday' => $day->locale('ar')->translatedFormat('l'),
+            'date_label' => $day->format('j/n/Y'),
+            'has_roster' => $hasRoster,
+            'shifts' => $columns,
+            'lines' => SheetLayout::sheet(array_column($columns, 'people'), array_column($columns, 'away')),
+            'off' => $this->off($entries->whereNull('shift_type_id')->reject->isOnLeave()),
+        ];
     }
 
     /**
-     * Those not on a shift, one column for each reason. Rest and leave are always there, so someone can be moved to
-     * them. Someone on an approved leave is listed once, as on leave.
+     * Those with no shift that day, one column for each reason. Rest and the cycle's day off are always there, so
+     * someone can be moved to them.
      *
-     * @param  Collection<int, RosterEntry>  $onDay  The day's entries.
-     * @param  list<array{entry_id: ?int, name: string, group: string, type: string}>  $leaves
-     * @param  Collection<int, int>  $onLeave  Employee ids with an approved leave that day.
-     * @return list<array{label: string, groups: string, people: list<array{entry_id: ?int, name: string, code: string, cover: bool, leave: bool}>}>
+     * @param  Collection<int, RosterEntry>  $entries
+     * @return list<array<string, mixed>>
      */
-    private function away(Collection $onDay, array $leaves, Collection $onLeave): array
+    private function off(Collection $entries): array
     {
-        $byLabel = $onDay
-            ->whereIn('status', [RosterEntry::STATUS_OFF, RosterEntry::STATUS_ABSENT])
-            ->reject(fn (RosterEntry $entry): bool => $onLeave->contains($entry->employee_id))
-            ->sortBy(fn (RosterEntry $entry): string => $entry->employee->full_name)
-            ->groupBy(fn (RosterEntry $entry): string => $entry->status === RosterEntry::STATUS_ABSENT ? 'غياب' : ($entry->off_label ?? 'راحة'));
+        $byLabel = $entries->groupBy(fn (RosterEntry $entry): string => $entry->stateLabel());
 
-        return collect(['راحة', 'إجازة'])
+        return collect(['راحة', RosterEntry::CYCLE_DAY_OFF])
             ->merge($byLabel->keys())
             ->unique()
-            ->sortBy(fn (string $label): int => $label === 'غياب' ? 1 : 0)
-            ->map(function (string $label) use ($byLabel, $leaves): array {
-                $own = $byLabel->get($label, collect());
-
-                $people = $own->map(fn (RosterEntry $entry): array => [
-                    'entry_id' => $entry->getKey(),
-                    'name' => $entry->employee->full_name,
-                    'code' => '',
-                    'cover' => false,
-                    'leave' => false,
-                ])->values()->all();
-
-                if ($label === 'إجازة') {
-                    $people = [...$people, ...array_map(fn (array $leave): array => [
-                        'entry_id' => $leave['entry_id'],
-                        'name' => $leave['name'],
-                        'code' => 'معتمدة',
-                        'cover' => false,
-                        'leave' => true,
-                    ], $leaves)];
-                }
-
-                return [
-                    'label' => $label,
-                    'groups' => $own->map(fn (RosterEntry $entry): string => str_replace('المجموعة ', '', $entry->version->roster->group->name))
-                        ->unique()->sort()->implode('، '),
-                    'people' => $people,
-                ];
-            })
+            ->map(fn (string $label): array => [
+                'label' => $label,
+                'title' => RosterEntry::offTitle($label),
+                'groups' => $this->letters($byLabel->get($label, collect())),
+                'people' => $byLabel->get($label, collect())->map($this->cell(...))->values()->all(),
+            ])
             ->values()
             ->all();
+    }
+
+    /**
+     * The letters of the groups on a shift. Someone covering from another group does not put their group's letter over
+     * it, so only a group with at least half as many people as the largest one is named.
+     *
+     * @param  Collection<int, RosterEntry>  $entries
+     */
+    private function letters(Collection $entries): string
+    {
+        $counts = $entries->countBy(fn (RosterEntry $entry): string => $entry->version->roster->group->letter());
+
+        return $counts->filter(fn (int $count): bool => $count * 2 >= $counts->max())->keys()->sort()->implode('، ');
+    }
+
+    /** @return array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool} */
+    private function cell(RosterEntry $entry): array
+    {
+        return [
+            'entry_id' => $entry->getKey(),
+            'employee_id' => $entry->employee_id,
+            'name' => $entry->employee->full_name,
+            'code' => match (true) {
+                $entry->isOnShift() => SheetLayout::callSignLabel($entry->callSign?->code),
+                $entry->stateKey() === RosterEntry::STATUS_OFF => '',
+                default => $entry->stateLabel(),
+            },
+            'group' => $entry->version->roster->group->letter(),
+            'kind' => $entry->stateKey(),
+            'cover' => $entry->status === RosterEntry::STATUS_COVER,
+        ];
+    }
+
+    /** @return array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool} */
+    private function leaveCell(LeaveRequest $leave): array
+    {
+        return [
+            'entry_id' => null,
+            'employee_id' => $leave->employee_id,
+            'name' => $leave->employee->full_name,
+            'code' => $leave->leaveType->label(),
+            'group' => '',
+            'kind' => RosterEntry::STATUS_LEAVE,
+            'cover' => false,
+        ];
     }
 }

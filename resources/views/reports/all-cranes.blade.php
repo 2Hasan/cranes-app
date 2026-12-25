@@ -98,7 +98,7 @@
                     <td>{{ $row['fault']->title }}</td>
                     <td>{{ $row['fault']->severity->getLabel() }}</td>
                     <td class="open">{{ $row['fault']->status->getLabel() }}</td>
-                    <td dir="ltr">{{ $row['fault']->reported_at->format('Y-m-d H:i') }}</td>
+                    <td dir="ltr">{{ $row['fault']->reported_at->format('j/n/Y H:i') }}</td>
                 </tr>
             @endforeach
         </table>
@@ -133,8 +133,8 @@
                     <td rowspan="2" class="{{ $shade }}" dir="ltr">{{ number_format($crane->current_km) }}</td>
                     <td class="{{ $shade }}">بالتاريخ</td>
                     @if ($hasDate)
-                        <td class="{{ $shade }}" dir="ltr">{{ $schedule['next_date'] }}</td>
-                        <td class="{{ $shade }}">{{ $schedule['days_left'] < 0 ? 'متأخرة '.abs($schedule['days_left']).' يوم' : 'بعد '.$schedule['days_left'].' يوم' }}</td>
+                        <td class="{{ $shade }}" dir="ltr">{{ \Carbon\CarbonImmutable::parse($schedule['next_date'])->format('j/n/Y') }}</td>
+                        <td class="{{ $shade }}">{{ $schedule['days_left'] === 0 ? 'اليوم' : ($schedule['days_left'] < 0 ? 'متأخرة ' : 'بعد ').\App\Services\ArabicCount::days(abs($schedule['days_left']), afterPreposition: true) }}</td>
                         <td class="{{ $serviceClass($schedule['date_state']) }} {{ $shade }}">{{ $serviceLabel($schedule['date_state']) }}</td>
                     @else
                         <td class="{{ $shade }}" colspan="3">غير محددة</td>

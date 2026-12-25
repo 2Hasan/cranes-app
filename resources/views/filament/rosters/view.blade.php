@@ -1,69 +1,36 @@
 <x-filament-panels::page>
     @php($status = $this->status())
-    @php($week = $gridMode === 'week' ? $this->weekGrid() : null)
+    @php($canEdit = $this->canEditNow())
+    @php($picked = $this->picked())
 
-    <div class="space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-            <p class="text-sm text-gray-600 dark:text-gray-400">
-                @if ($status === 'none')
-                    لا توجد نسخة لهذا الجدول بعد.
-                @elseif ($status === 'approved')
-                    الجدول معتمد. للتعديل استخدم «تعديل بنسخة جديدة».
-                @else
-                    اضغط على شخص لاختياره، ثم على شخص آخر لتبديل نوبتيهما، أو على «انقل هنا» لنقله لخانة فاضية. التعديل يتم فوراً ويمكن التراجع عنه.
+    <div>
+        <div class="ui-stack">
+            <div class="ui-lead">
+                <span class="ui-status" data-status="{{ $status }}">{{ \App\Services\RosterPeriod::statusLabel($status) }}</span>
+                <p>{{ $this->hint() }}</p>
+            </div>
+
+            @if ($status !== 'none' && auth()->user()->can('rosters.manage'))
+                @include('filament.rosters.missing', ['missing' => $this->missing()])
+            @endif
+
+            <div class="ui-toolbar">
+                @include('filament.rosters.modes', ['model' => 'gridMode', 'current' => $gridMode, 'modes' => ['day' => 'اليوم', 'week' => 'الأسبوع', 'month' => 'كل الأيام']])
+
+                @if ($gridMode !== 'month')
+                    @include('filament.rosters.date-strip', ['dates' => $this->dates(), 'selected' => $this->selectedDay(), 'span' => $gridMode === 'week' ? 7 : 1])
                 @endif
-            </p>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-3">
-            <div class="inline-flex rounded-lg bg-gray-100 p-1 text-sm dark:bg-gray-800">
-                <button type="button" wire:click="$set('gridMode', 'day')"
-                    class="rounded-md px-3 py-1.5 font-semibold {{ $gridMode === 'day' ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-900 dark:text-white' : 'text-gray-500' }}">
-                    عرض اليوم
-                </button>
-                <button type="button" wire:click="$set('gridMode', 'week')"
-                    class="rounded-md px-3 py-1.5 font-semibold {{ $gridMode === 'week' ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-900 dark:text-white' : 'text-gray-500' }}">
-                    عرض الأسبوع
-                </button>
-                <button type="button" wire:click="$set('gridMode', 'matrix')"
-                    class="rounded-md px-3 py-1.5 font-semibold {{ $gridMode === 'matrix' ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-900 dark:text-white' : 'text-gray-500' }}">
-                    كل الجدول
-                </button>
             </div>
 
-            @if ($gridMode !== 'matrix')
-                <select wire:model.live="dayDate" class="rounded-lg border-gray-300 text-sm dark:border-white/10 dark:bg-gray-900">
-                    @foreach ($this->days() as $value => $label)
-                        <option value="{{ $value }}" @selected($value === $dayDate)>{{ $label }}</option>
-                    @endforeach
-                </select>
-            @endif
-
-            @if ($week !== null)
-                <div class="flex flex-wrap items-center gap-2 text-sm">
-                    <button type="button" wire:click="moveWeek(-7)" class="rounded-lg bg-gray-100 px-3 py-2 font-semibold dark:bg-gray-800">الأسبوع السابق</button>
-                    <span class="font-semibold">{{ \Carbon\CarbonImmutable::parse($week['from'])->format('j/n') }} – {{ \Carbon\CarbonImmutable::parse($week['to'])->format('j/n/Y') }}</span>
-                    <button type="button" wire:click="moveWeek(7)" class="rounded-lg bg-gray-100 px-3 py-2 font-semibold dark:bg-gray-800">الأسبوع التالي</button>
-                </div>
-            @endif
-        </div>
-
-        @if ($status === 'draft' && ($notes = $this->missingNotes()) !== [])
-            <div class="space-y-1 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900 dark:text-amber-100">
-                @foreach ($notes as $note)
-                    <p>{{ $note }}</p>
+            @if ($gridMode === 'month')
+                @include('filament.rosters.month', ['grid' => $this->grid()])
+            @else
+                @foreach ($this->sheets() as $sheet)
+                    @include('filament.rosters.board', ['sheet' => $sheet])
                 @endforeach
-            </div>
-        @endif
+            @endif
+        </div>
 
-        @if ($gridMode === 'day')
-            @include('filament.rosters.day', ['day' => $this->dayGrid()])
-        @elseif ($gridMode === 'week')
-            @include('filament.rosters.week', ['week' => $week])
-        @else
-            @include('filament.rosters.interactive', ['grid' => $this->grid()])
-        @endif
+        @include('filament.rosters.pick-panel')
     </div>
-
-    @include('filament.rosters.swap-bar', ['shiftMenu' => true])
 </x-filament-panels::page>

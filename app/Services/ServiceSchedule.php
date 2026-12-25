@@ -104,9 +104,9 @@ class ServiceSchedule
         if ($schedule['days_left'] !== null) {
             $days = $schedule['days_left'];
             $parts[] = match (true) {
-                $days < 0 => 'متأخرة '.$this->dayCount(-$days),
+                $days < 0 => 'متأخرة '.ArabicCount::days(-$days, afterPreposition: true),
                 $days === 0 => 'الصيانة اليوم',
-                default => 'بعد '.$this->dayCount($days),
+                default => 'بعد '.ArabicCount::days($days, afterPreposition: true),
             };
         }
 
@@ -144,16 +144,6 @@ class ServiceSchedule
         }
 
         return null;
-    }
-
-    private function dayCount(int $days): string
-    {
-        return match (true) {
-            $days === 1 => 'يوم',
-            $days === 2 => 'يومين',
-            $days >= 3 && $days <= 10 => $days.' أيام',
-            default => $days.' يومًا',
-        };
     }
 
     /** Share of the service cycle already used, between 0 and 1. */

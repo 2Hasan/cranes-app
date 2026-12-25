@@ -7,6 +7,7 @@ use App\Models\GroupPattern;
 use App\Models\PatternStep;
 use App\Models\PatternVersion;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 
 /**
@@ -64,5 +65,37 @@ class PatternResolver
         $offset = (int) $cycle['anchor']->startOfDay()->diffInDays($day->startOfDay(), false);
 
         return $steps[(($offset % $count) + $count) % $count];
+    }
+
+    /**
+     * All the patterns of a group with their steps, for the methods of this class.
+     *
+     * @return EloquentCollection<int, GroupPattern>
+     */
+    public function patternsOf(int $groupId): EloquentCollection
+    {
+        return GroupPattern::query()
+            ->where('work_group_id', $groupId)
+            ->with('version.steps.shiftType')
+            ->orderBy('starts_on')
+            ->get();
+    }
+
+    /**
+     * The step on a day. A group's first pattern also fills the days before it: the group had no other one then.
+     *
+     * @param  EloquentCollection<int, GroupPattern>  $groupPatterns
+     * @param  Collection<int, EmployeePatternOverride>  $overrides
+     */
+    public function plannedStepOn(CarbonImmutable $day, EloquentCollection $groupPatterns, Collection $overrides): ?PatternStep
+    {
+        if ($groupPatterns->isEmpty()) {
+            return null;
+        }
+
+        $cycle = $this->cycleOn($day, $groupPatterns, $overrides)
+            ?? $this->cycleOn(CarbonImmutable::instance($groupPatterns->first()->starts_on), $groupPatterns, collect());
+
+        return $cycle === null ? null : $this->stepOn($day, $cycle);
     }
 }

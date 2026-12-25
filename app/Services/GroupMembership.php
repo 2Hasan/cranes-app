@@ -2,12 +2,15 @@
 
 namespace App\Services;
 
+use App\Enums\EmployeeStatus;
 use App\Models\Employee;
 use App\Models\EmployeeGroupAssignment;
 use App\Models\User;
 use App\Models\WorkGroup;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -65,6 +68,66 @@ class GroupMembership
 
             return $assignment;
         });
+    }
+
+    /**
+     * The shift workers whose first placement in a group is still to come, and begins after a day they could have been
+     * on the roster. Someone hired by then, or on the day staff until then, is not one of them.
+     *
+     * @return Collection<int, EmployeeGroupAssignment>
+     */
+    public function lateJoiners(CarbonImmutable $from): Collection
+    {
+        return EmployeeGroupAssignment::query()
+            ->whereDate('starts_on', '>', $from->max(CarbonImmutable::today())->toDateString())
+            ->whereHas('group', fn (Builder $groups) => $groups->where('is_active', true))
+            ->whereHas('employee', fn (Builder $employees) => $employees
+                ->shift()
+                ->where('status', EmployeeStatus::Active)
+                ->whereDoesntHave('daySchedule'))
+            ->whereNotExists(fn ($earlier) => $earlier
+                ->from('employee_group_assignments as earlier')
+                ->whereColumn('earlier.employee_id', 'employee_group_assignments.employee_id')
+                ->whereColumn('earlier.starts_on', '<', 'employee_group_assignments.starts_on'))
+            ->with(['employee', 'group'])
+            ->get()
+            ->filter(fn (EmployeeGroupAssignment $placement): bool => $this->couldStart($placement, $from)->lt($placement->starts_on))
+            ->sortBy(fn (EmployeeGroupAssignment $placement): string => $placement->employee->full_name)
+            ->values();
+    }
+
+    /**
+     * Moves the placements of the late joiners to the given day, or to the day they were hired when that is later.
+     *
+     * @return int How many people were moved.
+     */
+    public function bringForward(CarbonImmutable $from): int
+    {
+        return DB::transaction(function () use ($from): int {
+            $late = $this->lateJoiners($from);
+
+            foreach ($late as $placement) {
+                $before = $placement->starts_on->toDateString();
+                $placement->update(['starts_on' => $this->couldStart($placement, $from)->toDateString()]);
+
+                $this->audit->record(
+                    action: 'group.bring_forward',
+                    subject: $placement->employee,
+                    before: ['starts_on' => $before],
+                    after: ['starts_on' => $placement->starts_on->toDateString()],
+                    reason: 'إضافة إلى الجدول من بدايته',
+                );
+            }
+
+            return $late->count();
+        });
+    }
+
+    private function couldStart(EmployeeGroupAssignment $placement, CarbonImmutable $from): CarbonImmutable
+    {
+        $hired = $placement->employee->start_date;
+
+        return $hired === null ? $from : CarbonImmutable::instance($hired)->max($from);
     }
 
     /**

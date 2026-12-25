@@ -54,7 +54,7 @@ class PointsUnmatchedResource extends Resource
         return $table
             ->query(PointsUnmatched::query()->with(['recorder', 'resolvedEmployee'])->latest('operation_date'))
             ->columns([
-                TextColumn::make('operation_date')->label('التاريخ')->date('Y-m-d'),
+                TextColumn::make('operation_date')->label('التاريخ')->date('j/n/Y'),
                 TextColumn::make('reference')->label('المرجع')->placeholder('—'),
                 TextColumn::make('recorder.name')->label('سجّلها')->placeholder('—'),
                 TextColumn::make('resolvedEmployee.full_name')->label('الموظف المعيّن')->placeholder('—'),
@@ -81,6 +81,7 @@ class PointsUnmatchedResource extends Resource
             ->recordActions([
                 Action::make('assign')
                     ->label('ربط بموظف')
+                    ->modalSubmitActionLabel('ربط')
                     ->color('success')
                     ->visible(fn (PointsUnmatched $record): bool => $record->status === PointsUnmatched::STATUS_OPEN && self::canManage())
                     ->schema([
@@ -111,6 +112,7 @@ class PointsUnmatchedResource extends Resource
                     }),
                 Action::make('reject')
                     ->label('رفض')
+                    ->modalSubmitActionLabel('رفض')
                     ->color('danger')
                     ->visible(fn (PointsUnmatched $record): bool => $record->status === PointsUnmatched::STATUS_OPEN && self::canManage())
                     ->schema([

@@ -2,170 +2,218 @@
 
 namespace App\Filament\Resources\Rosters\Pages;
 
-use App\Enums\EmployeeStatus;
 use App\Filament\Resources\Rosters\RosterResource;
 use App\Models\CallSign;
-use App\Models\Employee;
 use App\Models\EmployeeCallSignPin;
+use App\Models\EmployeeGroupAssignment;
 use App\Models\Roster;
+use App\Models\RosterVersion;
 use App\Models\WorkGroup;
 use App\Services\GroupRotation;
 use App\Services\RosterGenerator;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Toggle;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ManageRecords;
+use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
-use Illuminate\Support\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
+/** The rosters, one for each period. Creating one always makes it for all the groups together. */
 class ManageRosters extends ManageRecords
 {
     protected static string $resource = RosterResource::class;
 
-    /** The group choice that makes a roster for every group. */
-    private const ALL_GROUPS = 'all';
+    private const THIS_MONTH = 'this';
+
+    private const NEXT_MONTH = 'next';
+
+    private const OTHER_PERIOD = 'other';
 
     protected function getHeaderActions(): array
     {
         return [
             Action::make('generate')
-                ->label('إنشاء جدول مسودة')
+                ->label('إنشاء جدول')
                 ->icon('heroicon-o-plus')
                 ->visible(fn (): bool => auth()->user()?->can('rosters.manage') ?? false)
-                ->schema([
-                    Select::make('work_group_id')
-                        ->label('المجموعة')
-                        ->options(fn (): array => [self::ALL_GROUPS => 'جميع المجموعات']
-                            + WorkGroup::query()->where('is_active', true)->orderBy('name')->pluck('name', 'id')->all())
+                ->modalHeading('إنشاء جدول لكل المجموعات')
+                ->modalSubmitActionLabel('إنشاء الجدول')
+                ->fillForm(fn (): array => $this->suggestion())
+                ->schema(fn (): array => [
+                    ToggleButtons::make('period')
+                        ->label('الفترة')
+                        ->options([
+                            self::THIS_MONTH => 'هذا الشهر',
+                            self::NEXT_MONTH => 'الشهر القادم',
+                            self::OTHER_PERIOD => 'فترة أخرى',
+                        ])
+                        ->inline()
                         ->live()
-                        ->afterStateUpdated(function (mixed $state, Get $get, Set $set): void {
-                            if ($state !== self::ALL_GROUPS) {
-                                return;
-                            }
-
-                            if (blank($get('cycle'))) {
-                                $set('cycle', app(GroupRotation::class)->defaultCycle());
-                            }
-
-                            $this->fillPlaces($get, $set);
-                        })
-                        ->required(),
-                    DatePicker::make('period_start')
-                        ->label('من')
-                        ->native(false)
-                        ->live()
-                        ->afterStateUpdated(fn (Get $get, Set $set) => $this->fillPlaces($get, $set))
-                        ->required(),
-                    DatePicker::make('period_end')->label('إلى')->native(false)->required(),
-                    Section::make('ترتيب المجموعات')
-                        ->description('اختر وش تسوي كل مجموعة في أول يوم، والباقي يمشي على الدورة.')
-                        ->visible(fn (Get $get): bool => $get('work_group_id') === self::ALL_GROUPS)
-                        ->schema(fn (): array => $this->arrangementFields()),
-                    Toggle::make('fill_missing')
-                        ->label('املأ الأيام الناقصة فقط (لا يُنشأ فوق جدول موجود)')
-                        ->live()
-                        ->default(false),
+                        ->afterStateUpdated(fn (?string $state, Get $get, Set $set) => $this->fillPeriod($state, $get, $set)),
+                    Grid::make(['default' => 2])->schema([
+                        DatePicker::make('period_start')
+                            ->label('من')
+                            ->native(false)
+                            ->live()
+                            ->afterStateUpdated(function (Get $get, Set $set): void {
+                                $set('period', self::OTHER_PERIOD);
+                                $this->fillPlaces($get, $set);
+                            })
+                            ->required(),
+                        DatePicker::make('period_end')
+                            ->label('إلى')
+                            ->native(false)
+                            ->live()
+                            ->afterStateUpdated(fn (Set $set) => $set('period', self::OTHER_PERIOD))
+                            ->afterOrEqual('period_start')
+                            ->required(),
+                    ]),
+                    Placeholder::make('overview')
+                        ->label('ما سيشمله الجدول')
+                        ->hiddenLabel()
+                        ->content(fn (Get $get): string => $this->overview($get('period_start'), $get('period_end'))),
+                    Section::make('نوبة كل مجموعة في أول يوم')
+                        ->description('رُتبت حسب دورتها الحالية. غيّرها إن أردت، وتكمل بقية الأيام على الدورة.')
+                        ->compact()
+                        ->schema($this->arrangementFields()),
                     Toggle::make('replace_drafts')
-                        ->label('احذف مسودات نفس الفترة وأنشئها من جديد')
-                        ->helperText('تضيع التعديلات اليدوية التي فيها. الجدول المعتمد لا يتغير.')
-                        ->visible(fn (Get $get): bool => $get('work_group_id') === self::ALL_GROUPS && ! $get('fill_missing'))
-                        ->default(false),
+                        ->label('إعادة إنشاء المسودة الموجودة في هذه الفترة')
+                        ->helperText('تُحذف التعديلات اليدوية التي فيها. الجدول المعتمد لا يتغير.')
+                        ->visible(fn (Get $get): bool => $this->hasDraftInside($get('period_start'), $get('period_end'))),
                 ])
-                ->action(function (array $data): void {
-                    $from = Carbon::parse($data['period_start'])->toImmutable();
-                    $to = Carbon::parse($data['period_end'])->toImmutable();
-                    $fillMissing = (bool) ($data['fill_missing'] ?? false);
-                    $generator = app(RosterGenerator::class);
-                    $skipped = [];
-                    $notes = [];
+                ->action(function (array $data, Action $action): void {
+                    $from = CarbonImmutable::parse($data['period_start'])->startOfDay();
+                    $to = CarbonImmutable::parse($data['period_end'])->startOfDay();
 
                     try {
-                        if ($data['work_group_id'] === self::ALL_GROUPS) {
-                            // One transaction, so a refused period also leaves the groups where they were.
-                            ['rosters' => $rosters, 'skipped' => $skipped, 'notes' => $notes] = DB::transaction(function () use ($data, $from, $to, $fillMissing, $generator): array {
-                                $rotation = app(GroupRotation::class);
-                                $notes = $rotation->arrange($this->cycleKey($data['cycle'] ?? $rotation->defaultCycle()), $data['places'] ?? [], $from, auth()->user());
+                        // One transaction, so a refused period also leaves the groups where they were.
+                        $result = DB::transaction(function () use ($data, $from, $to): array {
+                            $rotation = app(GroupRotation::class);
+                            $notes = $rotation->arrange($this->cycleKey($data['cycle'] ?? $rotation->defaultCycle()), $data['places'] ?? [], $from, $to, auth()->user());
+                            $result = app(RosterGenerator::class)->generateAll($from, $to, auth()->user(), (bool) ($data['replace_drafts'] ?? false));
 
-                                return [
-                                    ...$generator->generateAll($from, $to, auth()->user(), $fillMissing, (bool) ($data['replace_drafts'] ?? false)),
-                                    'notes' => $notes,
-                                ];
-                            });
-                        } else {
-                            $group = WorkGroup::query()->findOrFail($data['work_group_id']);
-                            $rosters = $fillMissing
-                                ? $generator->fillMissing($group, $from, $to, auth()->user())
-                                : [$generator->generate($group, $from, $to, auth()->user())];
-                        }
+                            if ($result['created'] + $result['added'] === 0) {
+                                throw ValidationException::withMessages(['period_start' => $this->whyNothingWasMade($result)]);
+                            }
+
+                            return [...$result, 'notes' => $notes];
+                        });
                     } catch (ValidationException $exception) {
-                        $this->notifyNotCreated(collect($exception->errors())->flatten()->implode(' '));
+                        Notification::make()
+                            ->title('لم يُنشأ الجدول')
+                            ->body(collect($exception->errors())->flatten()->implode(' '))
+                            ->danger()
+                            ->persistent()
+                            ->send();
+
+                        $action->halt();
 
                         return;
                     }
 
-                    $reasons = [
-                        ...$notes,
-                        ...collect($skipped)->map(fn (string $reason, string $group): string => $group.': '.$reason)->values()->all(),
-                    ];
+                    $this->announce($result);
 
-                    if ($rosters === []) {
-                        $this->notifyNotCreated($reasons === [] ? 'لا توجد مجموعات مفعّلة.' : implode(' • ', $reasons));
-
-                        return;
-                    }
-
-                    $this->announce($rosters, $reasons);
-
-                    $this->redirect(RosterResource::getUrl('view', ['record' => $rosters[0]]));
+                    $this->redirect(RosterResource::getUrl('view', ['record' => $result['rosters'][0]]));
                 }),
         ];
     }
 
-    /** @return list<Select> The cycle, and each group's place on the first day. */
+    /**
+     * What the window opens on: from the day after the last roster, or from today, to the end of that month, with each
+     * group where its cycle has it.
+     *
+     * @return array{period: string, period_start: string, period_end: string, cycle: int|string, places: array<int, int>, replace_drafts: bool}
+     */
+    private function suggestion(): array
+    {
+        $rotation = app(GroupRotation::class);
+        $from = $this->firstOpenDay();
+        $cycle = $rotation->defaultCycle();
+
+        return [
+            'period' => match (true) {
+                $from->isSameMonth(CarbonImmutable::today()) => self::THIS_MONTH,
+                $from->isSameDay(CarbonImmutable::today()->addMonthNoOverflow()->startOfMonth()) => self::NEXT_MONTH,
+                default => self::OTHER_PERIOD,
+            },
+            'period_start' => $from->toDateString(),
+            'period_end' => $from->endOfMonth()->toDateString(),
+            'cycle' => $cycle,
+            'places' => $rotation->places($cycle, $from),
+            'replace_drafts' => false,
+        ];
+    }
+
+    private function firstOpenDay(): CarbonImmutable
+    {
+        $last = Roster::query()->max('period_end');
+        $today = CarbonImmutable::today();
+
+        return $last === null ? $today : CarbonImmutable::parse($last)->startOfDay()->addDay()->max($today);
+    }
+
+    private function fillPeriod(?string $period, Get $get, Set $set): void
+    {
+        $today = CarbonImmutable::today();
+
+        if ($period === self::THIS_MONTH) {
+            $from = $this->firstOpenDay();
+            $from = $from->isSameMonth($today) ? $from : $today;
+        } elseif ($period === self::NEXT_MONTH) {
+            $from = $today->addMonthNoOverflow()->startOfMonth();
+        } else {
+            return;
+        }
+
+        $set('period_start', $from->toDateString());
+        $set('period_end', $from->endOfMonth()->toDateString());
+        $this->fillPlaces($get, $set);
+    }
+
+    /** @return list<Select|Grid> The cycle when there is more than one, and each group's place on the first day. */
     private function arrangementFields(): array
     {
         $rotation = app(GroupRotation::class);
+        $cycles = $rotation->cycles();
         $cycle = $rotation->defaultCycle();
-        $places = $rotation->places($cycle, CarbonImmutable::today());
 
         return [
             Select::make('cycle')
                 ->label('الدورة')
-                ->options(fn (): array => $rotation->cycles())
-                ->default($cycle)
+                ->options($cycles)
                 ->selectablePlaceholder(false)
                 ->live()
                 ->afterStateUpdated(fn (Get $get, Set $set) => $this->fillPlaces($get, $set))
+                ->visible(count($cycles) > 1)
                 ->required(),
-            ...$rotation->groups()
+            Grid::make(['default' => 2, 'sm' => 3])->schema($rotation->groups()
                 ->map(fn (WorkGroup $group): Select => Select::make('places.'.$group->getKey())
                     ->label($group->name)
                     ->options(fn (Get $get): array => $rotation->placeOptions($this->cycleKey($get('cycle') ?? $cycle)))
-                    ->default($places[$group->getKey()])
                     ->selectablePlaceholder(false)
                     ->required())
                 ->values()
-                ->all(),
+                ->all()),
         ];
     }
 
     /** Shows where the groups already are on the chosen first day, under the chosen cycle. */
     private function fillPlaces(Get $get, Set $set): void
     {
-        if (blank($get('cycle'))) {
-            return;
-        }
+        $rotation = app(GroupRotation::class);
+        $from = filled($get('period_start')) ? CarbonImmutable::parse($get('period_start'))->startOfDay() : CarbonImmutable::today();
 
-        $from = filled($get('period_start')) ? Carbon::parse($get('period_start'))->toImmutable()->startOfDay() : CarbonImmutable::today();
-
-        foreach (app(GroupRotation::class)->places($this->cycleKey($get('cycle')), $from) as $groupId => $place) {
+        foreach ($rotation->places($this->cycleKey($get('cycle') ?? $rotation->defaultCycle()), $from) as $groupId => $place) {
             $set('places.'.$groupId, $place);
         }
     }
@@ -175,51 +223,91 @@ class ManageRosters extends ManageRecords
         return $cycle === GroupRotation::STANDARD ? $cycle : (int) $cycle;
     }
 
-    private function notifyNotCreated(string $body): void
+    /** What the chosen period gives: its days, the groups and people on it, and the days left out of it. */
+    private function overview(?string $start, ?string $end): string
     {
-        Notification::make()->title('لم يُنشأ الجدول')->body($body)->danger()->persistent()->send();
+        if (blank($start) || blank($end) || $end < $start) {
+            return 'اختر أول يوم وآخر يوم.';
+        }
+
+        $from = CarbonImmutable::parse($start)->startOfDay();
+        $to = CarbonImmutable::parse($end)->startOfDay();
+        $groups = app(GroupRotation::class)->groups();
+        $people = EmployeeGroupAssignment::query()
+            ->whereIn('work_group_id', $groups->modelKeys())
+            ->whereDate('starts_on', '<=', $to->toDateString())
+            ->where(fn (Builder $open) => $open->whereNull('ends_on')->orWhereDate('ends_on', '>=', $from->toDateString()))
+            ->distinct()
+            ->count('employee_id');
+        $covered = $this->rostersIn($start, $end)->selectRaw('min(period_start) as first_day, max(period_end) as last_day')->first();
+
+        return sprintf('عدد الأيام: %d، المجموعات: %d، الموظفون: %d.', (int) $from->diffInDays($to) + 1, $groups->count(), $people)
+            .($covered?->first_day === null ? '' : sprintf(
+                ' يوجد جدول من %s إلى %s، وأيامه لا تتكرر.',
+                CarbonImmutable::parse($covered->first_day)->format('j/n'),
+                CarbonImmutable::parse($covered->last_day)->format('j/n'),
+            ));
+    }
+
+    private function hasDraftInside(?string $start, ?string $end): bool
+    {
+        return filled($start) && filled($end) && $this->rostersIn($start, $end)
+            ->whereDate('period_start', '>=', $start)
+            ->whereDate('period_end', '<=', $end)
+            ->whereDoesntHave('versions', fn (Builder $versions) => $versions->where('status', RosterVersion::STATUS_APPROVED))
+            ->exists();
+    }
+
+    /** @return Builder<Roster> The rosters with a day in the period. */
+    private function rostersIn(string $start, string $end): Builder
+    {
+        return Roster::query()->whereDate('period_start', '<=', $end)->whereDate('period_end', '>=', $start);
+    }
+
+    /** @param  array{rosters: list<Roster>, skipped: array<string, string>}  $result */
+    private function whyNothingWasMade(array $result): string
+    {
+        if ($result['rosters'] === [] && $result['skipped'] !== []) {
+            return collect($result['skipped'])->map(fn (string $reason, string $group): string => $group.': '.$reason)->implode(' ');
+        }
+
+        return app(GroupRotation::class)->groups()->isEmpty()
+            ? 'لا توجد مجموعات فيها أعضاء. أضف الأعضاء من «المجموعات» أولاً.'
+            : 'كل أيام هذه الفترة لها جدول. افتحه من القائمة، أو اختر فترة أخرى.';
     }
 
     /**
      * Says what was made, and anything that will look missing on it.
      *
-     * @param  non-empty-list<Roster>  $rosters
-     * @param  list<string>  $notes
+     * @param  array{rosters: list<Roster>, skipped: array<string, string>, notes: list<string>}  $result
      */
-    private function announce(array $rosters, array $notes): void
+    private function announce(array $result): void
     {
-        foreach ($rosters as $roster) {
+        $notes = [
+            ...$result['notes'],
+            ...collect($result['skipped'])->map(fn (string $reason, string $group): string => $group.': '.$reason)->values()->all(),
+        ];
+
+        foreach ($result['rosters'] as $roster) {
             $blank = app(RosterGenerator::class)->blankDays($roster);
 
             if ($blank !== []) {
                 $notes[] = sprintf(
-                    '%s: %d يوماً بلا أسماء (أولها %s)، لأن أعضاءها أو نمطها يبدأ بعده.',
+                    '%s: %d من الأيام بلا أسماء (أولها %s)، لأن أعضاءها ينضمون بعدها.',
                     $roster->group->name,
                     count($blank),
-                    $blank[0],
+                    CarbonImmutable::parse($blank[0])->format('j/n'),
                 );
             }
         }
 
-        $ungrouped = Employee::query()
-            ->shift()
-            ->where('status', EmployeeStatus::Active)
-            ->whereDoesntHave('groupAssignments', fn ($assignments) => $assignments
-                ->whereNull('ends_on')
-                ->orWhereDate('ends_on', '>=', now()->toDateString()))
-            ->count();
-
-        if ($ungrouped > 0) {
-            $notes[] = $ungrouped.' من موظفي النوبات ما لهم مجموعة، فما يطلعون في الجدول. أضفهم من «المجموعات» ← «الأعضاء».';
-        }
-
         if (! CallSign::query()->where('is_active', true)->exists() && ! EmployeeCallSignPin::query()->where('enabled', true)->exists()) {
-            $notes[] = 'لا توجد أسماء نداء بعد: أضفها من «أسماء النداء» ثم اضغط «توزيع النداءات».';
+            $notes[] = 'لا توجد أسماء نداء بعد. أضفها من «أسماء النداء»، ثم وزّعها من «المزيد» في صفحة الجدول.';
         }
 
         $notification = Notification::make()
-            ->title(count($rosters) === 1 ? 'تم إنشاء الجدول المسودة' : 'المسودات جاهزة ('.count($rosters).')')
-            ->body($notes === [] ? 'يمكنك مراجعتها وتعديلها قبل الاعتماد.' : implode(' • ', $notes));
+            ->title('أُنشئ الجدول لكل المجموعات')
+            ->body($notes === [] ? 'راجعه وعدّل عليه، ثم اعتمده.' : implode(' ', $notes));
 
         $notes === [] ? $notification->success() : $notification->warning()->persistent();
 

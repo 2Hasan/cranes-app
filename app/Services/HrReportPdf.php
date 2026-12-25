@@ -18,9 +18,9 @@ class HrReportPdf
     {
         $html = View::make('reports.hr-report', [
             'rows' => $this->report->rows($from, $to),
-            'from' => $from->toDateString(),
-            'to' => $to->toDateString(),
-            'generatedAt' => now()->format('Y-m-d H:i'),
+            'from' => $from->format('j/n/Y'),
+            'to' => $to->format('j/n/Y'),
+            'generatedAt' => now()->format('j/n/Y H:i'),
         ])->render();
 
         $tempDirectory = storage_path('app/mpdf');
@@ -41,6 +41,12 @@ class HrReportPdf
             'tempDir' => $tempDirectory,
         ]);
 
+        // A plain HTML footer avoids mPDF's default bordered footer table.
+        $mpdf->SetHTMLFooter(
+            '<div style="text-align: center; font-size: 8pt; color: #566774;">'
+            .'تقرير الموارد البشرية'.'   —   صفحة {PAGENO} من {nbpg}'
+            .'</div>'
+        );
         $mpdf->WriteHTML($html);
 
         return $mpdf->Output('', Destination::STRING_RETURN);

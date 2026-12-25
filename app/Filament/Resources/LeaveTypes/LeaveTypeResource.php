@@ -16,6 +16,7 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Model;
 use UnitEnum;
 
 class LeaveTypeResource extends Resource
@@ -112,5 +113,10 @@ class LeaveTypeResource extends Resource
     public static function canCreate(): bool
     {
         return auth()->user()?->can('settings.manage') ?? false;
+    }
+
+    public static function canEdit(Model $record): bool
+    {
+        return self::canCreate();
     }
 }

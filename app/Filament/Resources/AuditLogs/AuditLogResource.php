@@ -46,7 +46,7 @@ class AuditLogResource extends Resource
             ->columns([
                 TextColumn::make('created_at')
                     ->label('التاريخ والوقت')
-                    ->dateTime('Y-m-d H:i')
+                    ->dateTime('j/n/Y H:i')
                     ->sortable(),
                 TextColumn::make('user.name')
                     ->label('المستخدم')

@@ -43,17 +43,6 @@ class PointClaimResource extends Resource
         return $schema;
     }
 
-    public static function statusLabel(string $status): string
-    {
-        return match ($status) {
-            PointClaim::STATUS_ELIGIBLE => 'مستحقة',
-            PointClaim::STATUS_REQUESTED => 'مطلوبة',
-            PointClaim::STATUS_APPROVED => 'معتمدة ومصروفة',
-            PointClaim::STATUS_REJECTED => 'مرفوضة',
-            default => $status,
-        };
-    }
-
     public static function table(Table $table): Table
     {
         return $table
@@ -65,17 +54,18 @@ class PointClaimResource extends Resource
                 TextColumn::make('status')
                     ->label('الحالة')
                     ->badge()
-                    ->formatStateUsing(fn (string $state): string => self::statusLabel($state)),
+                    ->formatStateUsing(fn (string $state): string => PointClaim::statusLabel($state))
+                    ->color(fn (string $state): string => PointClaim::statusColor($state)),
             ])
             ->filters([
                 SelectFilter::make('status')
                     ->label('الحالة')
-                    ->options([
-                        PointClaim::STATUS_ELIGIBLE => 'مستحقة',
-                        PointClaim::STATUS_REQUESTED => 'مطلوبة',
-                        PointClaim::STATUS_APPROVED => 'معتمدة ومصروفة',
-                        PointClaim::STATUS_REJECTED => 'مرفوضة',
-                    ]),
+                    ->options(collect([
+                        PointClaim::STATUS_ELIGIBLE,
+                        PointClaim::STATUS_REQUESTED,
+                        PointClaim::STATUS_APPROVED,
+                        PointClaim::STATUS_REJECTED,
+                    ])->mapWithKeys(fn (string $status): array => [$status => PointClaim::statusLabel($status)])->all()),
             ])
             ->recordActions([
                 Action::make('request')
@@ -106,6 +96,7 @@ class PointClaimResource extends Resource
                     }),
                 Action::make('reject')
                     ->label('رفض')
+                    ->modalSubmitActionLabel('رفض')
                     ->color('danger')
                     ->visible(fn (PointClaim $record): bool => $record->status === PointClaim::STATUS_REQUESTED
                         && (auth()->user()?->can('rewards.approve') ?? false))

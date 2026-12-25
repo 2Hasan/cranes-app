@@ -16,6 +16,7 @@ use App\Models\RosterEntry;
 use App\Models\ShiftType;
 use App\Models\User;
 use App\Models\WorkGroup;
+use App\Services\DailySheet;
 use App\Services\GroupMembership;
 use App\Services\LeaveReport;
 use App\Services\LeaveRequests;
@@ -24,7 +25,6 @@ use App\Services\PointsService;
 use App\Services\RosterApprover;
 use App\Services\RosterEditor;
 use App\Services\RosterGenerator;
-use App\Services\RosterGrid;
 use App\Services\RosterSuggester;
 use App\Services\RosterVersioner;
 use App\Services\TabularReportPdf;
@@ -104,7 +104,7 @@ class RosterAndLeaveWorkflowTest extends TestCase
         ]);
 
         $candidates = app(RosterSuggester::class)->candidates(
-            $roster->latestVersion(),
+            [$roster->latestVersion()->getKey()],
             CarbonImmutable::parse(self::START)->addDay(),
             0,
         );
@@ -123,7 +123,7 @@ class RosterAndLeaveWorkflowTest extends TestCase
         $this->entryOf($roster, $employees[1], $day2->toDateString())->update(['status' => RosterEntry::STATUS_LEAVE]);
 
         $suggested = app(RosterSuggester::class)
-            ->candidates($roster->latestVersion(), $day2, $employees[0]->getKey())
+            ->candidates([$roster->latestVersion()->getKey()], $day2, $employees[0]->getKey())
             ->pluck('employee_id')
             ->all();
 
@@ -179,7 +179,7 @@ class RosterAndLeaveWorkflowTest extends TestCase
             ->call('clickCell', $this->entryOf($roster, $employees[0], self::START)->getKey())
             ->call('clickCell', $this->entryOf($roster, $employees[1], self::START)->getKey())
             ->assertSet('lastSwap', null)
-            ->assertNotified('الاثنان على نفس النوبة');
+            ->assertNotified('الاثنان على النوبة نفسها');
     }
 
     public function test_a_swap_that_ends_an_absence_asks_first_and_undo_restores_the_absence(): void
@@ -330,15 +330,12 @@ class RosterAndLeaveWorkflowTest extends TestCase
 
         $this->entryOf($roster, $employees[1], self::START)->update(['status' => RosterEntry::STATUS_LEAVE]);
 
-        $day = app(RosterGrid::class)->day($roster->latestVersion(), CarbonImmutable::parse(self::START));
+        $shift = app(DailySheet::class)->days([self::START => [$roster->latestVersion()->getKey()]])[0]['shifts'][0];
 
-        $onShifts = collect($day['lines'])->flatten(1)->filter()->values();
-        $onLeave = collect($day['away'])->firstWhere('label', 'إجازة')['people'];
-
-        $this->assertContains($this->day->name, $day['shifts']);
-        $this->assertSame([$employees[0]->getKey()], $onShifts->pluck('employee_id')->all());
-        $this->assertSame([$employees[1]->getKey()], array_column($onLeave, 'employee_id'));
-        $this->assertSame('معتمدة', $onLeave[0]['code']);
+        $this->assertSame($this->day->name, $shift['name']);
+        $this->assertSame([$employees[0]->getKey()], array_column($shift['people'], 'employee_id'));
+        $this->assertSame([$employees[1]->getKey()], array_column($shift['away'], 'employee_id'));
+        $this->assertSame('إجازة', $shift['away'][0]['code']);
     }
 
     public function test_the_roster_page_opens_the_day_view_and_can_show_the_whole_grid(): void
@@ -349,8 +346,7 @@ class RosterAndLeaveWorkflowTest extends TestCase
             ->test(ViewRoster::class, ['record' => $roster->getKey()])
             ->assertSet('gridMode', 'day')
             ->assertSee($employees[0]->full_name)
-            ->set('gridMode', 'matrix')
-            ->assertSet('gridMode', 'matrix')
+            ->set('gridMode', 'month')
             ->assertSee($employees[0]->full_name);
     }
 
@@ -360,16 +356,16 @@ class RosterAndLeaveWorkflowTest extends TestCase
 
         $this->entryOf($roster, $employees[1], '2027-01-06')->update(['status' => RosterEntry::STATUS_LEAVE]);
 
-        $from = CarbonImmutable::parse(self::START);
-        $week = app(RosterGrid::class)->week($roster->latestVersion(), $from, $from->addDays(6));
+        $week = Livewire::actingAs($this->admin)
+            ->test(ViewRoster::class, ['record' => $roster->getKey()])
+            ->set('gridMode', 'week')
+            ->instance()
+            ->sheets();
 
         $this->assertCount(7, $week);
         $this->assertSame('2027-01-04', $week[0]['date']);
         $this->assertSame('2027-01-10', $week[6]['date']);
-
-        $leavesPerDay = collect($week)->map(fn (array $day): int => count(collect($day['away'])->firstWhere('label', 'إجازة')['people']));
-
-        $this->assertSame([0, 0, 1, 0, 0, 0, 0], $leavesPerDay->all());
+        $this->assertSame([0, 0, 1, 0, 0, 0, 0], array_map(fn (array $day): int => count($day['shifts'][0]['away']), $week));
     }
 
     public function test_the_week_view_moves_a_week_at_a_time_and_stops_at_the_ends_of_the_period(): void
@@ -379,11 +375,11 @@ class RosterAndLeaveWorkflowTest extends TestCase
         Livewire::actingAs($this->admin)
             ->test(ViewRoster::class, ['record' => $roster->getKey()])
             ->set('gridMode', 'week')
-            ->call('moveWeek', 7)
+            ->call('moveDays', 7)
             ->assertSet('dayDate', '2027-01-11')
-            ->call('moveWeek', 7)
+            ->call('moveDays', 7)
             ->assertSet('dayDate', '2027-01-13')
-            ->call('moveWeek', -7)
+            ->call('moveDays', -7)
             ->assertSet('dayDate', '2027-01-06');
     }
 
@@ -399,7 +395,7 @@ class RosterAndLeaveWorkflowTest extends TestCase
             ->test(ViewRoster::class, ['record' => $roster->getKey()])
             ->set('gridMode', 'week')
             ->call('clickCell', $first->getKey())
-            ->assertSee('المختار: '.$employees[0]->full_name)
+            ->assertSee('للتبديل اضغط على موظف آخر')
             ->call('clickCell', $second->getKey());
 
         $this->assertSame(RosterEntry::STATUS_OFF, $first->fresh()->status);

@@ -11,7 +11,7 @@ class TireBalanceOverview extends StatsOverviewWidget
 {
     protected static ?int $sort = 2;
 
-    /** Shown only when there is a site with a balance to show, so the group on the home page does not open empty. */
+    /** Shown only when there is a site with a balance to show. */
     public static function canView(): bool
     {
         $canSee = auth()->user()?->hasAnyPermission(TireTransferResource::PERMISSIONS) ?? false;

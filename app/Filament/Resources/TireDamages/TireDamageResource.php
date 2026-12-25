@@ -54,7 +54,7 @@ class TireDamageResource extends Resource
                             ->searchable(),
                         TextColumn::make('recorded_on')
                             ->label('التاريخ')
-                            ->date('Y-m-d')
+                            ->date('j/n/Y')
                             ->size('sm')
                             ->color('gray')
                             ->sortable(),

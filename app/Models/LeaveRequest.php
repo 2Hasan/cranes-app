@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\ArabicCount;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -47,6 +48,35 @@ class LeaveRequest extends Model
             'days' => 'integer',
             'hours' => 'decimal:2',
         ];
+    }
+
+    public static function statusLabel(string $status): string
+    {
+        return match ($status) {
+            self::STATUS_REQUESTED => 'مقدّمة',
+            self::STATUS_APPROVED => 'معتمدة',
+            self::STATUS_REJECTED => 'مرفوضة',
+            self::STATUS_CANCELLED => 'ملغاة',
+            self::STATUS_TAKEN => 'تمت',
+            default => $status,
+        };
+    }
+
+    /** How long the leave is, in words: «يومان», «3 أيام», or its hours when it is taken by the hour. */
+    public static function length(int $days, ?float $hours = null): string
+    {
+        return $hours !== null ? ArabicCount::hours($hours) : ArabicCount::days($days);
+    }
+
+    /** The colour of a status, as Filament names it. */
+    public static function statusColor(string $status): string
+    {
+        return match ($status) {
+            self::STATUS_REQUESTED => 'warning',
+            self::STATUS_APPROVED => 'success',
+            self::STATUS_REJECTED => 'danger',
+            default => 'gray',
+        };
     }
 
     /** An archived employee keeps their past leave in the reports and the calendar. @return BelongsTo<Employee, $this> */

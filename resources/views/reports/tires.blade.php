@@ -65,7 +65,7 @@
             @foreach ($transfers as $row)
                 @php($transfer = $row['transfer'])
                 <tr>
-                    <td dir="ltr">{{ $transfer->moved_at->format('Y-m-d H:i') }}</td>
+                    <td dir="ltr">{{ $transfer->moved_at->format('j/n/Y H:i') }}</td>
                     <td>{{ $transfer->owner->name }}</td>
                     <td>{{ $transfer->fromSite->name }}</td>
                     <td>{{ $transfer->toSite->name }}</td>
@@ -95,7 +95,7 @@
             </tr>
             @foreach ($returns as $return)
                 <tr>
-                    <td dir="ltr">{{ $return->returned_at->format('Y-m-d H:i') }}</td>
+                    <td dir="ltr">{{ $return->returned_at->format('j/n/Y H:i') }}</td>
                     <td>{{ $return->transfer->owner->name }}</td>
                     <td>{{ $return->transfer->toSite->name }}</td>
                     <td>{{ $return->transfer->fromSite->name }}</td>
@@ -121,7 +121,7 @@
             </tr>
             @foreach ($damages as $damage)
                 <tr>
-                    <td dir="ltr">{{ $damage->recorded_on->format('Y-m-d') }}</td>
+                    <td dir="ltr">{{ $damage->recorded_on->format('j/n/Y') }}</td>
                     <td>{{ $damage->site->name }}</td>
                     <td>{{ $damage->owner->name }}</td>
                     <td>{{ $damage->quantity }}</td>
@@ -145,7 +145,7 @@
             </tr>
             @foreach ($ownerReturns as $return)
                 <tr>
-                    <td dir="ltr">{{ $return->returned_at->format('Y-m-d H:i') }}</td>
+                    <td dir="ltr">{{ $return->returned_at->format('j/n/Y H:i') }}</td>
                     <td>{{ $return->site->name }}</td>
                     <td>{{ $return->owner->name }}</td>
                     <td>{{ $return->quantity }}</td>

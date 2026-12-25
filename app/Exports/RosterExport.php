@@ -2,34 +2,47 @@
 
 namespace App\Exports;
 
-use App\Models\RosterVersion;
 use App\Services\RosterGrid;
 use Maatwebsite\Excel\Concerns\FromArray;
+use Maatwebsite\Excel\Concerns\ShouldAutoSize;
+use Maatwebsite\Excel\Concerns\WithEvents;
+use Maatwebsite\Excel\Events\AfterSheet;
 
-class RosterExport implements FromArray
+/** The whole period of all the groups as an Excel sheet, read from right to left with its headings kept in view. */
+class RosterExport implements FromArray, ShouldAutoSize, WithEvents
 {
-    /** @param  array<string, list<int>>|null  $shownVersions  Version ids by date, to export every group's roster. */
-    public function __construct(
-        private RosterVersion $version,
-        private RosterGrid $grid,
-        private ?array $shownVersions = null,
-    ) {}
+    /** @param  array{dates: list<string>, groups: list<array<string, mixed>>}  $grid  As {@see RosterGrid::build()} gives it. */
+    public function __construct(private array $grid) {}
 
-    /**
-     * @return list<list<string|null>>
-     */
+    /** @return list<list<string|null>> */
     public function array(): array
     {
-        $grid = $this->grid->build($this->version, $this->shownVersions);
-        $manyGroups = count(array_unique(array_column($grid['rows'], 'group'))) > 1;
+        $rows = [['المجموعة', 'الموظف', 'الرقم الوظيفي', ...$this->grid['dates']]];
 
-        $header = [...($manyGroups ? ['المجموعة'] : []), 'الموظف', 'الرقم الوظيفي', ...$grid['dates']];
+        foreach ($this->grid['groups'] as $group) {
+            foreach ($group['rows'] as $row) {
+                $rows[] = [
+                    $group['letter'],
+                    $row['name'],
+                    $row['number'],
+                    ...array_map(fn (?array $cell): ?string => $cell['label'] ?? null, $row['cells']),
+                ];
+            }
+        }
 
-        $rows = array_map(
-            fn (array $row): array => [...($manyGroups ? [$row['group']] : []), $row['name'], $row['number'], ...$row['cells']],
-            $grid['rows'],
-        );
+        return $rows;
+    }
 
-        return [$header, ...$rows];
+    /** @return array<class-string, callable> */
+    public function registerEvents(): array
+    {
+        return [
+            AfterSheet::class => function (AfterSheet $event): void {
+                $sheet = $event->sheet->getDelegate();
+                $sheet->setRightToLeft(true);
+                $sheet->freezePane('D2');
+                $sheet->getStyle('1:1')->getFont()->setBold(true);
+            },
+        ];
     }
 }

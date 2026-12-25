@@ -48,7 +48,7 @@ class TireTransfersTable
                             ->searchable(),
                         TextColumn::make('moved_at')
                             ->label('التاريخ والوقت')
-                            ->dateTime('Y-m-d H:i')
+                            ->dateTime('j/n/Y H:i')
                             ->size('sm')
                             ->color('gray')
                             ->sortable(),
@@ -205,7 +205,7 @@ class TireTransfersTable
             ->sortBy('returned_at')
             ->map(fn ($return): string => e(sprintf(
                 '%s · %s · صالح %d · تالف %d',
-                $return->returned_at->format('Y-m-d H:i'),
+                $return->returned_at->format('j/n/Y H:i'),
                 $return->returned_by,
                 $return->returned_quantity,
                 $return->damaged_quantity,

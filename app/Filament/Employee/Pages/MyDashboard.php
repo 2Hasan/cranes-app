@@ -38,6 +38,16 @@ class MyDashboard extends Page
         return auth()->user()?->employee()->exists() ?? false;
     }
 
+    public function getHeading(): string
+    {
+        return auth()->user()->employee->full_name;
+    }
+
+    public function getSubheading(): string
+    {
+        return 'الرقم الوظيفي '.auth()->user()->employee->employee_number;
+    }
+
     /**
      * The data for the view. Only the signed-in employee's own rows are read.
      *
@@ -53,11 +63,12 @@ class MyDashboard extends Page
         return [
             Action::make('requestLeave')
                 ->label('طلب إجازة')
+                ->modalSubmitActionLabel('إرسال الطلب')
                 ->icon('heroicon-o-paper-airplane')
                 ->schema([
                     Select::make('leave_type_id')
                         ->label('نوع الإجازة')
-                        ->options(fn (): array => LeaveType::query()->where('is_active', true)->pluck('name', 'id')->all())
+                        ->options(fn (): array => LeaveType::query()->where('is_active', true)->orderBy('name')->pluck('name', 'id')->all())
                         ->live()
                         ->required(),
                     DatePicker::make('starts_on')->label('من')->native(false)->required(),

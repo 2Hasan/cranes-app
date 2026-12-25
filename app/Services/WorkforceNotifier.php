@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\PointClaim;
 use App\Models\Roster;
@@ -20,9 +19,10 @@ class WorkforceNotifier
 {
     public function leaveSubmitted(LeaveRequest $request): void
     {
-        $approvers = User::query()->permission('leave.approve')->where('is_active', true)->get();
+        $approvers = User::query()->permission('leave.approve')->where('is_active', true)->get()
+            ->filter(fn (User $user): bool => $request->leaveType->canBeDecidedBy($user));
 
-        $this->send($approvers, 'طلب إجازة جديد', "{$request->employee->full_name} — {$request->leaveType->name}", '/admin/leave-requests');
+        $this->send($approvers, 'طلب إجازة جديد', "{$request->employee->full_name} — {$request->leaveType->label()}", '/admin/leave-requests');
     }
 
     public function leaveDecided(LeaveRequest $request): void
@@ -33,7 +33,7 @@ class WorkforceNotifier
             return;
         }
 
-        $this->send(collect([$user]), 'قرار طلب الإجازة', "حالة طلبك: {$request->status}", null);
+        $this->send(collect([$user]), 'قرار طلب الإجازة', "{$request->leaveType->label()}: ".LeaveRequest::statusLabel($request->status), '/me/my-dashboard');
     }
 
     public function rewardEligible(PointClaim $claim): void
@@ -47,18 +47,22 @@ class WorkforceNotifier
         $this->send($recipients, 'مكافأة مستحقة', "{$claim->employee->full_name} — {$claim->rule->name}", '/admin/point-claims');
     }
 
-    public function rosterApproved(RosterVersion $version): void
+    /** @param  list<int>  $employeeIds  Those the approval concerns. */
+    public function rosterApproved(RosterVersion $version, array $employeeIds): void
     {
         $roster = $version->roster;
 
-        $employeeIds = Employee::query()
-            ->whereHas('groupAssignments', fn ($assignments) => $assignments->where('work_group_id', $roster->work_group_id))
-            ->whereNotNull('user_id')
-            ->pluck('user_id');
+        $users = User::query()
+            ->where('is_active', true)
+            ->whereHas('employee', fn ($employees) => $employees->whereKey($employeeIds))
+            ->get();
 
-        $members = User::query()->whereIn('id', $employeeIds)->get();
-
-        $this->send($members, 'تم اعتماد الجدول', "جدول {$roster->group->name} للفترة {$roster->period_start->format('Y-m-d')}", null);
+        $this->send(
+            $users,
+            $version->version_no === 1 ? 'جدول نوبات جديد' : 'تغيّرت نوباتك',
+            "جدول النوبات من {$roster->period_start->format('j/n')} إلى {$roster->period_end->format('j/n/Y')}",
+            '/me/my-dashboard',
+        );
     }
 
     /**

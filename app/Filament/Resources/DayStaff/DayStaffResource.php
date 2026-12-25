@@ -15,6 +15,7 @@ use App\Services\WorkTypeMover;
 use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\DatePicker;
@@ -105,56 +106,59 @@ class DayStaffResource extends Resource
                         'working_weekdays' => $record->daySchedule?->working_weekdays ?? [],
                     ])
                     ->using(fn (Employee $record, array $data): Employee => self::save($record, $data)),
-                Action::make('moveToShift')
-                    ->label('نقل إلى النوبات')
-                    ->color('gray')
-                    ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)
-                    ->schema([
-                        DatePicker::make('effective_on')->label('يسري من تاريخ')->native(false)->default(now())->required(),
-                        Select::make('work_group_id')
-                            ->label('المجموعة (اختياري)')
-                            ->options(fn (): array => WorkGroup::query()->where('is_active', true)->orderBy('name')->pluck('name', 'id')->all())
-                            ->searchable()
-                            ->helperText('يمكن تعيينه لاحقاً من شاشة المجموعات.'),
-                        Textarea::make('reason')->label('سبب النقل')->required()->maxLength(500),
-                    ])
-                    ->action(function (Employee $record, array $data): void {
-                        try {
-                            app(WorkTypeMover::class)->toShift(
-                                $record,
-                                CarbonImmutable::parse($data['effective_on']),
-                                filled($data['work_group_id'] ?? null) ? WorkGroup::query()->find($data['work_group_id']) : null,
-                                $data['reason'],
-                                auth()->user(),
-                            );
-                        } catch (ValidationException $exception) {
-                            Notification::make()->title('لم يُنقل الموظف')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
+                ActionGroup::make([
+                    Action::make('moveToShift')
+                        ->label('نقل إلى النوبات')
+                        ->modalSubmitActionLabel('نقل')
+                        ->color('gray')
+                        ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)
+                        ->schema([
+                            DatePicker::make('effective_on')->label('يسري من تاريخ')->native(false)->default(now())->required(),
+                            Select::make('work_group_id')
+                                ->label('المجموعة (اختياري)')
+                                ->options(fn (): array => WorkGroup::query()->where('is_active', true)->orderBy('name')->pluck('name', 'id')->all())
+                                ->searchable()
+                                ->helperText('يمكن تعيينه لاحقاً من شاشة المجموعات.'),
+                            Textarea::make('reason')->label('سبب النقل')->required()->maxLength(500),
+                        ])
+                        ->action(function (Employee $record, array $data): void {
+                            try {
+                                app(WorkTypeMover::class)->toShift(
+                                    $record,
+                                    CarbonImmutable::parse($data['effective_on']),
+                                    filled($data['work_group_id'] ?? null) ? WorkGroup::query()->find($data['work_group_id']) : null,
+                                    $data['reason'],
+                                    auth()->user(),
+                                );
+                            } catch (ValidationException $exception) {
+                                Notification::make()->title('لم يُنقل الموظف')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
 
-                            return;
-                        }
+                                return;
+                            }
 
-                        Notification::make()->title('تم نقل الموظف إلى النوبات')->success()->send();
-                    }),
-                Action::make('deleteStaff')
-                    ->label('حذف')
-                    ->color('danger')
-                    ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)
-                    ->requiresConfirmation()
-                    ->modalDescription('يُخفى الموظف من القوائم والجداول، ويبقى سجله (الحضور والإجازات والنقاط) للمراجعة.')
-                    ->schema([
-                        Textarea::make('reason')->label('سبب الحذف')->required()->maxLength(500),
-                    ])
-                    ->action(function (Employee $record, array $data): void {
-                        try {
-                            app(EmployeeService::class)->delete($record, $data['reason']);
-                        } catch (ValidationException $exception) {
-                            Notification::make()->title('لم يُحذف الموظف')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
+                            Notification::make()->title('تم نقل الموظف إلى النوبات')->success()->send();
+                        }),
+                    Action::make('deleteStaff')
+                        ->label('حذف')
+                        ->color('danger')
+                        ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)
+                        ->requiresConfirmation()
+                        ->modalDescription('يُخفى الموظف من القوائم والجداول، ويبقى سجله (الحضور والإجازات والنقاط) للمراجعة.')
+                        ->schema([
+                            Textarea::make('reason')->label('سبب الحذف')->required()->maxLength(500),
+                        ])
+                        ->action(function (Employee $record, array $data): void {
+                            try {
+                                app(EmployeeService::class)->delete($record, $data['reason']);
+                            } catch (ValidationException $exception) {
+                                Notification::make()->title('لم يُحذف الموظف')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
 
-                            return;
-                        }
+                                return;
+                            }
 
-                        Notification::make()->title('تم حذف الموظف')->success()->send();
-                    }),
+                            Notification::make()->title('تم حذف الموظف')->success()->send();
+                        }),
+                ]),
             ])
             ->emptyStateHeading('لا يوجد موظفو نهار ثابت');
     }

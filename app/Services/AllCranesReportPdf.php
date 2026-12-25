@@ -48,7 +48,7 @@ class AllCranesReportPdf
                 'crane' => $crane,
                 'fault' => $fault,
             ]))->sortByDesc(fn (array $row) => $row['fault']->reported_at)->values(),
-            'generatedAt' => now()->format('Y-m-d H:i'),
+            'generatedAt' => now()->format('j/n/Y H:i'),
             'statusLabels' => collect(CraneStatus::cases())->mapWithKeys(fn (CraneStatus $status): array => [$status->value => $status->getLabel()]),
         ])->render();
 

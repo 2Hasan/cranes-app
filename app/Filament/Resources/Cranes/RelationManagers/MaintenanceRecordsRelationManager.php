@@ -79,7 +79,7 @@ class MaintenanceRecordsRelationManager extends RelationManager
                             ->badge(),
                         TextColumn::make('performed_on')
                             ->label('التاريخ')
-                            ->date('Y-m-d')
+                            ->date('j/n/Y')
                             ->size('sm')
                             ->color('gray')
                             ->sortable(),

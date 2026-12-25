@@ -25,6 +25,7 @@ use App\Services\RosterGenerator;
 use App\Services\RosterVersioner;
 use Carbon\CarbonImmutable;
 use Database\Seeders\RolePermissionSeeder;
+use Filament\Notifications\Notification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -89,7 +90,7 @@ class SharedSheetEditingTest extends TestCase
 
     private function sheetPage(User $user): Testable
     {
-        return Livewire::actingAs($user)->test(DailySheetPage::class)->set('data', ['date' => self::START]);
+        return Livewire::actingAs($user)->test(DailySheetPage::class)->set('dayDate', self::START);
     }
 
     /** @return list<string> The names on a shift of the sheet everyone sees. */
@@ -114,7 +115,7 @@ class SharedSheetEditingTest extends TestCase
         $this->assertSame(['أحمد النهاري'], $this->sharedNames($this->day));
         $this->assertSame(['سالم الليلي'], $this->sharedNames($this->lastNight));
 
-        $page->callAction('publish')->assertHasNoActionErrors()->assertSet('editing', false);
+        $page->callAction('approve')->assertHasNoActionErrors()->assertSet('editing', false);
 
         $this->assertSame(['سالم الليلي'], $this->sharedNames($this->day));
         $this->assertSame(['أحمد النهاري'], $this->sharedNames($this->lastNight));
@@ -147,7 +148,7 @@ class SharedSheetEditingTest extends TestCase
             ->call('clickCell', $this->entryId($second))
             ->call('undoLastSwap')
             ->callAction('stopEditing')
-            ->assertDontSee('لهذه الأيام مسودة لم تُنشر');
+            ->assertDontSee('توجد تعديلات لم تُعتمد');
 
         $this->assertSame(2, RosterVersion::query()->count());
 
@@ -155,7 +156,7 @@ class SharedSheetEditingTest extends TestCase
             ->call('clickCell', $this->entryId($first))
             ->call('clickCell', $this->entryId($second))
             ->callAction('stopEditing')
-            ->assertSee('لهذه الأيام مسودة لم تُنشر');
+            ->assertSee('توجد تعديلات لم تُعتمد');
 
         $this->assertSame(4, RosterVersion::query()->count());
     }
@@ -169,7 +170,7 @@ class SharedSheetEditingTest extends TestCase
             ->callAction('edit')
             ->call('clickCell', $this->entryId($first))
             ->call('clickCell', $this->entryId($second))
-            ->assertNotified('لم يتم التبديل');
+            ->assertNotified(Notification::make()->title('لم يتم التبديل')->body('أحمد النهاري يوم 5/1: الراحة بين النوبتين 0 ساعة، والحد الأدنى 10 ساعات. أحمد النهاري يوم 5/1: لا يجوز الانتقال من آخر ليل إلى نهار مباشرة.')->danger()->seconds(10));
 
         $this->assertSame(2, RosterVersion::query()->count());
     }
@@ -184,8 +185,8 @@ class SharedSheetEditingTest extends TestCase
             ->callAction('edit')
             ->call('clickCell', $this->entryId($first))
             ->call('clickCell', $this->entryId($second))
-            ->callAction('publish')
-            ->assertNotified('لم تُنشر التعديلات');
+            ->callAction('approve')
+            ->assertHasActionErrors(['reason']);
 
         $this->assertFalse($first->latestVersion()->isApproved());
         $this->assertFalse($second->latestVersion()->isApproved());
@@ -202,7 +203,7 @@ class SharedSheetEditingTest extends TestCase
 
         $this->sheetPage($this->admin)
             ->assertDontSee('أحمد النهاري')
-            ->assertSee('لهذه الأيام مسودة لم تُنشر')
+            ->assertSee('توجد تعديلات لم تُعتمد')
             ->callAction('edit')
             ->assertSee('أحمد النهاري');
     }
@@ -228,7 +229,7 @@ class SharedSheetEditingTest extends TestCase
         $this->sheetPage($planner)
             ->callAction('edit')
             ->assertSet('editing', true)
-            ->assertActionHidden('publish');
+            ->assertActionHidden('approve');
     }
 
     public function test_a_swap_with_someone_on_leave_asks_first_and_cancels_the_leave(): void
@@ -272,7 +273,7 @@ class SharedSheetEditingTest extends TestCase
 
         $this->assertSame(2, app(LeaveRequests::class)->workingDays($employee, $from, $to));
         $this->assertSame(2, collect(app(HrReport::class)->rows($from, $to))->firstWhere('full_name', 'أحمد النهاري')['shifts']);
-        $this->assertCount(2, app(EmployeePortal::class)->summary($employee, $from)['upcoming']);
+        $this->assertCount(2, app(EmployeePortal::class)->summary($employee, $from)['schedule']);
     }
 
     private function approveLeave(Employee $employee): LeaveRequest

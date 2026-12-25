@@ -54,7 +54,7 @@ class TireOwnerReturnResource extends Resource
                             ->searchable(),
                         TextColumn::make('returned_at')
                             ->label('التاريخ والوقت')
-                            ->dateTime('Y-m-d H:i')
+                            ->dateTime('j/n/Y H:i')
                             ->size('sm')
                             ->color('gray')
                             ->sortable(),

@@ -32,6 +32,12 @@ class WorkGroup extends Model
         ];
     }
 
+    /** The group's letter, as the sheet heads a shift with it: «المجموعة أ» is «أ». */
+    public function letter(): string
+    {
+        return trim(str_replace('المجموعة', '', $this->name));
+    }
+
     /** @return HasMany<EmployeeGroupAssignment, $this> */
     public function assignments(): HasMany
     {

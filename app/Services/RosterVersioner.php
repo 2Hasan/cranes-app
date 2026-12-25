@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Changes after approval happen on a new draft version. The approved version stays as it was.
+ * Changes after approval happen on a new version. The approved version stays as it was.
  */
 class RosterVersioner
 {
@@ -56,37 +56,10 @@ class RosterVersioner
             throw ValidationException::withMessages(['reason' => 'اكتب سبب التعديل على الجدول المعتمد.']);
         }
 
-        return DB::transaction(function () use ($roster, $latest, $by, $reason): RosterVersion {
-            $draft = RosterVersion::query()->create([
-                'roster_id' => $roster->getKey(),
-                'version_no' => $latest->version_no + 1,
-                'status' => RosterVersion::STATUS_DRAFT,
-                'reason' => $reason,
-                'created_by' => $by->getKey(),
-            ]);
+        return DB::transaction(function () use ($latest, $by, $reason): RosterVersion {
+            $draft = $this->copy($latest, $latest->version_no + 1, $by, $reason);
 
-            $now = now();
-
-            RosterEntry::query()
-                ->where('roster_version_id', $latest->getKey())
-                ->orderBy('id')
-                ->chunk(self::CHUNK_SIZE, function ($entries) use ($draft, $now): void {
-                    RosterEntry::query()->insert($entries->map(fn (RosterEntry $entry): array => [
-                        'roster_version_id' => $draft->getKey(),
-                        'employee_id' => $entry->employee_id,
-                        'work_date' => $entry->work_date->toDateString(),
-                        'shift_type_id' => $entry->shift_type_id,
-                        'off_label' => $entry->off_label,
-                        'status' => $entry->status,
-                        'source' => $entry->source,
-                        'starts_at' => $entry->starts_at?->toDateTimeString(),
-                        'ends_at' => $entry->ends_at?->toDateTimeString(),
-                        'created_at' => $now,
-                        'updated_at' => $now,
-                    ])->all());
-                });
-
-            app(CallSigns::class)->plan($draft);
+            app(CallSigns::class)->plan($draft, onlyMissing: true);
 
             $this->audit->record(
                 action: 'roster.new_version',
@@ -97,6 +70,97 @@ class RosterVersioner
 
             return $draft;
         });
+    }
+
+    /**
+     * Carries a decision that is already made, such as an approved leave, into the schedule in use, so nobody has to
+     * approve it a second time. An approved roster gets a new version that is approved at once. A draft waiting on top of
+     * it gets the same change and stays the newest version, still a draft. A roster never approved is changed in its draft.
+     *
+     * @param  callable(RosterVersion): bool  $affects  Whether a version has anything to change.
+     * @param  callable(RosterVersion): mixed  $change
+     */
+    public function amend(Roster $roster, User $by, string $reason, callable $affects, callable $change): void
+    {
+        DB::transaction(function () use ($roster, $by, $reason, $affects, $change): void {
+            Roster::query()->whereKey($roster->getKey())->lockForUpdate()->first();
+
+            $latest = $roster->latestVersion();
+            $published = $roster->publishedVersion();
+
+            if ($latest === null) {
+                return;
+            }
+
+            if (! $latest->isApproved() && $affects($latest)) {
+                $change($latest);
+                app(CallSigns::class)->plan($latest, onlyMissing: true);
+            }
+
+            if ($published === null || ! $affects($published)) {
+                return;
+            }
+
+            $number = $latest->version_no + 1;
+
+            if (! $latest->isApproved()) {
+                $number = $latest->version_no;
+                $latest->update(['version_no' => $number + 1]);
+            }
+
+            $version = $this->copy($published, $number, $by, $reason);
+            $change($version);
+            app(CallSigns::class)->plan($version, onlyMissing: true);
+
+            $version->update([
+                'status' => RosterVersion::STATUS_APPROVED,
+                'approved_by' => $by->getKey(),
+                'approved_at' => now(),
+            ]);
+
+            $this->audit->record(
+                action: 'roster.amend',
+                subject: $version,
+                after: ['from_version' => $published->version_no, 'version' => $version->version_no],
+                reason: $reason,
+            );
+        });
+    }
+
+    /** A draft with every entry of a version, call signs included. */
+    private function copy(RosterVersion $from, int $number, User $by, string $reason): RosterVersion
+    {
+        $copy = RosterVersion::query()->create([
+            'roster_id' => $from->roster_id,
+            'version_no' => $number,
+            'status' => RosterVersion::STATUS_DRAFT,
+            'reason' => $reason,
+            'created_by' => $by->getKey(),
+        ]);
+
+        $now = now();
+
+        RosterEntry::query()
+            ->where('roster_version_id', $from->getKey())
+            ->orderBy('id')
+            ->chunk(self::CHUNK_SIZE, function ($entries) use ($copy, $now): void {
+                RosterEntry::query()->insert($entries->map(fn (RosterEntry $entry): array => [
+                    'roster_version_id' => $copy->getKey(),
+                    'employee_id' => $entry->employee_id,
+                    'work_date' => $entry->work_date->toDateString(),
+                    'shift_type_id' => $entry->shift_type_id,
+                    'call_sign_id' => $entry->call_sign_id,
+                    'off_label' => $entry->off_label,
+                    'status' => $entry->status,
+                    'source' => $entry->source,
+                    'starts_at' => $entry->starts_at?->toDateTimeString(),
+                    'ends_at' => $entry->ends_at?->toDateTimeString(),
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ])->all());
+            });
+
+        return $copy;
     }
 
     /**
@@ -146,6 +210,44 @@ class RosterVersioner
                 action: 'roster.discard_draft',
                 subject: $draft->roster,
                 before: ['version' => $draft->version_no],
+            );
+
+            $draft->entries()->delete();
+            $draft->delete();
+        });
+    }
+
+    /**
+     * Drops the changes waiting on top of an approved roster, so the approved version is the newest again. A shift
+     * already counted as worked from the draft stays counted, on the approved one.
+     */
+    public function discard(RosterVersion $draft, User $by): void
+    {
+        $published = $draft->roster->publishedVersion();
+
+        if ($draft->isApproved() || $published === null) {
+            throw ValidationException::withMessages(['roster' => 'لا توجد تعديلات معلقة على هذا الجدول.']);
+        }
+
+        DB::transaction(function () use ($draft, $published, $by): void {
+            $kept = $published->entries()->get(['id', 'employee_id', 'work_date'])
+                ->mapWithKeys(fn (RosterEntry $entry): array => [$entry->employee_id.'|'.$entry->work_date->toDateString() => $entry->getKey()]);
+
+            CallSignUsage::query()
+                ->whereIn('roster_entry_id', $draft->entries()->select('id'))
+                ->get()
+                ->each(function (CallSignUsage $usage) use ($kept): void {
+                    $entryId = $kept->get($usage->employee_id.'|'.$usage->work_date->toDateString());
+
+                    if ($entryId !== null && CallSignUsage::query()->where('roster_entry_id', $entryId)->doesntExist()) {
+                        $usage->update(['roster_entry_id' => $entryId]);
+                    }
+                });
+
+            $this->audit->record(
+                action: 'roster.discard_draft',
+                subject: $draft->roster,
+                before: ['version' => $draft->version_no, 'by' => $by->getKey()],
             );
 
             $draft->entries()->delete();

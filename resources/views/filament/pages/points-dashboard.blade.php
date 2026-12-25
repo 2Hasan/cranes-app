@@ -1,86 +1,64 @@
 <x-filament-panels::page>
     @php($data = $this->getDashboard())
 
-    <div class="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
-        @foreach ([
-            'الرصيد الحالي' => $data['summary']['balance'],
-            'المكتسبة هذا الشهر' => $data['summary']['earnedThisMonth'],
-            'المستبدلة' => $data['summary']['usedTotal'],
-            'إضافات بانتظار الاعتماد' => $data['summary']['earningsWaiting'],
-            'مكافآت بانتظار الاعتماد' => $data['summary']['rewardsWaiting'],
-            'مكافآت معتمدة' => $data['summary']['rewardsApproved'],
-        ] as $label => $value)
-            <div class="rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
-                <div class="text-sm text-gray-500">{{ $label }}</div>
-                <div class="mt-1 text-2xl font-bold" dir="ltr">{{ number_format($value) }}</div>
-            </div>
-        @endforeach
-    </div>
+    <section class="ui-panel">
+        <dl class="ui-figures">
+            @foreach ([
+                'الرصيد الحالي' => $data['summary']['balance'],
+                'المكتسبة هذا الشهر' => $data['summary']['earnedThisMonth'],
+                'المستبدلة' => $data['summary']['usedTotal'],
+                'إضافات بانتظار الاعتماد' => $data['summary']['earningsWaiting'],
+                'مكافآت بانتظار الاعتماد' => $data['summary']['rewardsWaiting'],
+                'مكافآت معتمدة' => $data['summary']['rewardsApproved'],
+            ] as $label => $value)
+                <div><dt>{{ $label }}</dt><dd>{{ number_format($value) }}</dd></div>
+            @endforeach
+        </dl>
+    </section>
 
-    <div class="grid gap-6 lg:grid-cols-2">
-        <section class="rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
-            <h3 class="mb-3 font-semibold">أعلى الموظفين نقاطاً</h3>
-            <table class="min-w-full text-sm">
-                <thead><tr><th class="px-2 py-1 text-right">الموظف</th><th class="px-2 py-1 text-right">النقاط</th></tr></thead>
-                <tbody>
-                    @forelse ($data['top'] as $row)
-                        <tr class="border-t"><td class="px-2 py-1">{{ $row['name'] }}</td><td class="px-2 py-1" dir="ltr">{{ number_format($row['points']) }}</td></tr>
-                    @empty
-                        <tr><td class="px-2 py-3 text-gray-500" colspan="2">لا توجد نقاط معتمدة بعد.</td></tr>
-                    @endforelse
-                </tbody>
-            </table>
+    <div class="ui-pair">
+        <section class="ui-panel">
+            <h2 class="ui-heading">أعلى الموظفين نقاطاً</h2>
+            @forelse ($data['top'] as $row)
+                <div class="ui-row"><span>{{ $row['name'] }}</span><b class="ui-row-end">{{ number_format($row['points']) }}</b></div>
+            @empty
+                <p class="ui-empty">لا توجد نقاط معتمدة بعد.</p>
+            @endforelse
         </section>
 
-        <section class="rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
-            <h3 class="mb-3 font-semibold">مجموع نقاط كل مجموعة</h3>
-            <table class="min-w-full text-sm">
-                <thead><tr><th class="px-2 py-1 text-right">المجموعة</th><th class="px-2 py-1 text-right">النقاط</th></tr></thead>
-                <tbody>
-                    @forelse ($data['groups'] as $row)
-                        <tr class="border-t"><td class="px-2 py-1">{{ $row['name'] }}</td><td class="px-2 py-1" dir="ltr">{{ number_format($row['points']) }}</td></tr>
-                    @empty
-                        <tr><td class="px-2 py-3 text-gray-500" colspan="2">لا توجد مجموعات نشطة.</td></tr>
-                    @endforelse
-                </tbody>
-            </table>
+        <section class="ui-panel">
+            <h2 class="ui-heading">مجموع نقاط كل مجموعة</h2>
+            @forelse ($data['groups'] as $row)
+                <div class="ui-row"><span>{{ $row['name'] }}</span><b class="ui-row-end">{{ number_format($row['points']) }}</b></div>
+            @empty
+                <p class="ui-empty">لا توجد مجموعات نشطة.</p>
+            @endforelse
         </section>
 
-        <section class="rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
-            <h3 class="mb-3 font-semibold">الموظفون القريبون من المكافأة</h3>
-            <table class="min-w-full text-sm">
-                <thead><tr><th class="px-2 py-1 text-right">الموظف</th><th class="px-2 py-1 text-right">الرصيد</th><th class="px-2 py-1 text-right">المكافأة</th><th class="px-2 py-1 text-right">ينقص</th></tr></thead>
-                <tbody>
-                    @forelse ($data['near'] as $row)
-                        <tr class="border-t">
-                            <td class="px-2 py-1">{{ $row['name'] }}</td>
-                            <td class="px-2 py-1" dir="ltr">{{ number_format($row['balance']) }}</td>
-                            <td class="px-2 py-1">{{ $row['rule'] }}</td>
-                            <td class="px-2 py-1" dir="ltr">{{ number_format($row['missing']) }}</td>
-                        </tr>
-                    @empty
-                        <tr><td class="px-2 py-3 text-gray-500" colspan="4">لا يوجد موظفون قريبون من مكافأة.</td></tr>
-                    @endforelse
-                </tbody>
-            </table>
+        <section class="ui-panel">
+            <h2 class="ui-heading">الموظفون القريبون من المكافأة</h2>
+            @forelse ($data['near'] as $row)
+                <div class="ui-row">
+                    <span>{{ $row['name'] }}</span>
+                    <span class="ui-muted">{{ $row['rule'] }}</span>
+                    <span class="ui-row-end"><span class="ui-muted">الرصيد {{ number_format($row['balance']) }}، ينقص</span> <b>{{ number_format($row['missing']) }}</b></span>
+                </div>
+            @empty
+                <p class="ui-empty">لا يوجد موظفون قريبون من مكافأة.</p>
+            @endforelse
         </section>
 
-        <section class="rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
-            <h3 class="mb-3 font-semibold">المكافآت المستحقة وغير المعتمدة</h3>
-            <table class="min-w-full text-sm">
-                <thead><tr><th class="px-2 py-1 text-right">الموظف</th><th class="px-2 py-1 text-right">المكافأة</th><th class="px-2 py-1 text-right">الحالة</th></tr></thead>
-                <tbody>
-                    @forelse ($data['pendingClaims'] as $row)
-                        <tr class="border-t">
-                            <td class="px-2 py-1">{{ $row['name'] }}</td>
-                            <td class="px-2 py-1">{{ $row['rule'] }}</td>
-                            <td class="px-2 py-1">{{ $row['status'] === 'requested' ? 'مطلوبة' : 'مستحقة' }}</td>
-                        </tr>
-                    @empty
-                        <tr><td class="px-2 py-3 text-gray-500" colspan="3">لا توجد مكافآت بانتظار الاعتماد.</td></tr>
-                    @endforelse
-                </tbody>
-            </table>
+        <section class="ui-panel">
+            <h2 class="ui-heading">المكافآت المستحقة وغير المعتمدة</h2>
+            @forelse ($data['pendingClaims'] as $row)
+                <div class="ui-row">
+                    <span>{{ $row['name'] }}</span>
+                    <span class="ui-muted">{{ $row['rule'] }}</span>
+                    <span class="ui-row-end"><x-filament::badge :color="\App\Models\PointClaim::statusColor($row['status'])">{{ \App\Models\PointClaim::statusLabel($row['status']) }}</x-filament::badge></span>
+                </div>
+            @empty
+                <p class="ui-empty">لا توجد مكافآت بانتظار الاعتماد.</p>
+            @endforelse
         </section>
     </div>
 </x-filament-panels::page>

@@ -26,44 +26,27 @@ class LeaveLedger
             ->sum('amount');
     }
 
+    /** The leave year a day falls in, named by the year it starts in. */
+    public function leaveYear(CarbonImmutable $day): int
+    {
+        return $day->format('m-d') >= (string) $this->settings->get('leave_year_start') ? $day->year : $day->year - 1;
+    }
+
     /**
-     * Credits the year's annual entitlement once per employee, type and year. Before crediting, the balance
-     * above the carry-over cap expires, so only the cap carries into the new year.
+     * Credits the year's annual entitlement once per employee, type and year. What is left of the balance stays:
+     * all of it carries into the new year.
      */
     public function accrueAnnual(Employee $employee, LeaveType $type, int $year, ?User $by = null): ?LeaveLedgerEntry
     {
-        $accrualKey = "accrual:{$employee->getKey()}:{$type->getKey()}:{$year}";
-
-        if (LeaveLedgerEntry::query()->where('idempotency_key', $accrualKey)->exists()) {
-            return null;
-        }
-
-        return DB::transaction(function () use ($employee, $type, $year, $by, $accrualKey): LeaveLedgerEntry {
-            $cap = (int) $this->settings->get('leave_carry_over_cap_days');
-            $excess = $this->balance($employee, $type) - $cap;
-
-            if ($excess > 0) {
-                $this->post(
-                    employee: $employee,
-                    type: $type,
-                    kind: LeaveLedgerEntry::KIND_EXPIRY,
-                    amount: -$excess,
-                    key: "expiry:{$employee->getKey()}:{$type->getKey()}:{$year}",
-                    reason: "انتهاء الرصيد فوق سقف الترحيل ({$cap} يوم)",
-                    by: $by,
-                );
-            }
-
-            return $this->post(
-                employee: $employee,
-                type: $type,
-                kind: LeaveLedgerEntry::KIND_ACCRUAL,
-                amount: (int) $this->settings->get('annual_leave_days'),
-                key: $accrualKey,
-                reason: "استحقاق سنة {$year}",
-                by: $by,
-            );
-        });
+        return $this->post(
+            employee: $employee,
+            type: $type,
+            kind: LeaveLedgerEntry::KIND_ACCRUAL,
+            amount: (int) $this->settings->get('annual_leave_days'),
+            key: "accrual:{$employee->getKey()}:{$type->getKey()}:{$year}",
+            reason: "استحقاق سنة {$year}",
+            by: $by,
+        );
     }
 
     /**

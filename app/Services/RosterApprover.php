@@ -19,6 +19,7 @@ class RosterApprover
 {
     public function __construct(
         private RosterChecker $checker,
+        private RosterVersioner $versioner,
         private AuditLogger $audit,
     ) {}
 
@@ -54,7 +55,7 @@ class RosterApprover
 
         $checked = $this->checker->check($version);
 
-        $blocks = collect($checked['findings'])->where('severity', RestRuleEngine::SEVERITY_BLOCK)->pluck('message')->all();
+        $blocks = $this->checker->describe($version, $checked)['blocks'];
 
         if ($blocks !== []) {
             throw ValidationException::withMessages(['rest' => $blocks]);
@@ -74,8 +75,10 @@ class RosterApprover
     public function approve(RosterVersion $version, User $by, ?string $reason = null): RosterVersion
     {
         $warnings = $this->warningsOf($version, $reason);
+        $affected = $this->affectedBy($version);
+        $reason = filled($reason) ? $reason : $version->reason;
 
-        return DB::transaction(function () use ($version, $by, $reason, $warnings): RosterVersion {
+        return DB::transaction(function () use ($version, $by, $reason, $warnings, $affected): RosterVersion {
             $version->update([
                 'status' => RosterVersion::STATUS_APPROVED,
                 'approved_by' => $by->getKey(),
@@ -85,7 +88,7 @@ class RosterApprover
 
             $this->lockPatterns($version);
 
-            app(WorkforceNotifier::class)->rosterApproved($version);
+            app(WorkforceNotifier::class)->rosterApproved($version, $affected);
             app(WorkforceNotifier::class)->understaffed(
                 $version->roster,
                 array_values(array_filter($warnings, fn (array $warning): bool => isset($warning['shift']))),
@@ -100,6 +103,22 @@ class RosterApprover
 
             return $version;
         });
+    }
+
+    /**
+     * Who the approval concerns: everyone on a first version, and after that only those whose shifts changed.
+     *
+     * @return list<int>
+     */
+    private function affectedBy(RosterVersion $version): array
+    {
+        $published = $version->roster->publishedVersion();
+
+        $employeeIds = $published === null
+            ? $version->entries()->distinct()->pluck('employee_id')
+            : collect($this->versioner->diff($published, $version))->pluck('employee_id')->unique();
+
+        return $employeeIds->values()->all();
     }
 
     /** Pattern versions used by an approved roster can no longer be edited in place. */

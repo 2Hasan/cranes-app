@@ -5,19 +5,15 @@ namespace App\Filament\Resources\Rosters;
 use App\Enums\AdminNavigation;
 use App\Filament\Resources\Rosters\Pages\ManageRosters;
 use App\Filament\Resources\Rosters\Pages\ViewRoster;
-use App\Filament\Resources\Rosters\RelationManagers\EntriesRelationManager;
 use App\Models\Roster;
 use App\Models\RosterEntry;
-use App\Models\RosterVersion;
+use App\Services\RosterPeriod;
 use BackedEnum;
-use Filament\Actions\Action;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
-use Illuminate\Database\Eloquent\Collection as EloquentCollection;
-use Illuminate\Support\Collection;
 use UnitEnum;
 
 class RosterResource extends Resource
@@ -49,66 +45,34 @@ class RosterResource extends Resource
                 ->whereIn('id', Roster::query()->selectRaw('min(id)')->groupBy('period_start', 'period_end'))
                 ->latest('period_start'))
             ->columns([
-                TextColumn::make('period_start')->label('من')->date('Y-m-d')->weight('semibold'),
-                TextColumn::make('period_end')->label('إلى')->date('Y-m-d')->weight('semibold'),
-                TextColumn::make('groups')
-                    ->label('المجموعات')
-                    ->state(fn (Roster $record): string => self::ofPeriod($record)
-                        ->map(fn (Roster $roster): string => str_replace('المجموعة ', '', $roster->group->name))
-                        ->unique()
-                        ->sort()
-                        ->implode('، ')),
+                TextColumn::make('period_start')
+                    ->label('الفترة')
+                    ->formatStateUsing(fn (Roster $record): string => $record->period_start->format('j/n').' – '.$record->period_end->format('j/n/Y'))
+                    ->description(fn (Roster $record): string => $record->period_start->locale('ar')->translatedFormat('F Y'))
+                    ->weight('semibold'),
                 TextColumn::make('status')
                     ->label('الحالة')
                     ->badge()
-                    ->state(function (Roster $record): string {
-                        $versions = self::latestVersionsOf($record);
-                        $approved = $versions->filter->isApproved()->count();
-
-                        return match (true) {
-                            $approved === 0 => 'مسودة',
-                            $approved === $versions->count() => 'معتمد',
-                            default => 'معتمد جزئياً',
-                        };
-                    }),
+                    ->state(fn (Roster $record): string => RosterPeriod::statusLabel((new RosterPeriod($record))->status()))
+                    ->color(fn (Roster $record): string => RosterPeriod::statusColor((new RosterPeriod($record))->status())),
+                TextColumn::make('groups')
+                    ->label('المجموعات')
+                    ->state(fn (Roster $record): string => (new RosterPeriod($record))->rosters()
+                        ->map(fn (Roster $roster): string => $roster->group->letter())
+                        ->implode('، '))
+                    ->visibleFrom('md'),
                 TextColumn::make('people')
                     ->label('عدد الموظفين')
                     ->state(fn (Roster $record): int => RosterEntry::query()
-                        ->whereIn('roster_version_id', self::latestVersionsOf($record)->modelKeys())
+                        ->whereIn('roster_version_id', (new RosterPeriod($record))->versions()->pluck('id'))
                         ->distinct()
-                        ->count('employee_id')),
+                        ->count('employee_id'))
+                    ->visibleFrom('md'),
             ])
-            ->recordActions([
-                Action::make('open')
-                    ->label('فتح')
-                    ->url(fn (Roster $record): string => RosterResource::getUrl('view', ['record' => $record])),
-            ])
+            ->recordUrl(fn (Roster $record): string => RosterResource::getUrl('view', ['record' => $record]))
             ->emptyStateHeading('لا توجد جداول بعد')
-            ->emptyStateDescription('اضغط «إنشاء جدول مسودة» في أعلى الصفحة. يحتاج ذلك إلى مجموعات فيها أعضاء.')
+            ->emptyStateDescription('اضغط «إنشاء جدول» في أعلى الصفحة. يُنشأ جدول واحد لكل المجموعات التي فيها أعضاء.')
             ->emptyStateIcon(Heroicon::OutlinedTableCells);
-    }
-
-    /** @return Collection<int, Roster> */
-    private static function ofPeriod(Roster $record): Collection
-    {
-        return $record->samePeriod()->with(['group', 'versions'])->get();
-    }
-
-    /** @return EloquentCollection<int, RosterVersion> The newest version of each group's roster in the period. */
-    private static function latestVersionsOf(Roster $record): EloquentCollection
-    {
-        return new EloquentCollection(self::ofPeriod($record)
-            ->map(fn (Roster $roster): ?RosterVersion => $roster->versions->sortBy('version_no')->last())
-            ->filter()
-            ->values()
-            ->all());
-    }
-
-    public static function getRelations(): array
-    {
-        return [
-            EntriesRelationManager::class,
-        ];
     }
 
     public static function getPages(): array

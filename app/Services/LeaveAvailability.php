@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\EmployeeGroupAssignment;
 use App\Models\GroupMinStaff;
 use App\Models\LeaveRequest;
-use App\Models\Roster;
 use App\Models\RosterEntry;
 use Carbon\CarbonImmutable;
 
@@ -15,7 +14,11 @@ use Carbon\CarbonImmutable;
  */
 class LeaveAvailability
 {
-    public function __construct(private WorkforceSettings $settings) {}
+    public function __construct(
+        private WorkforceSettings $settings,
+        private RosterSelection $selection,
+        private PatternResolver $patterns,
+    ) {}
 
     /**
      * @return list<array{type: string, date: string, message: string}>
@@ -30,11 +33,13 @@ class LeaveAvailability
         }
 
         $limit = $group->max_concurrent_leaves ?? (int) $this->settings->get('default_concurrent_leave_limit');
-        $minimums = GroupMinStaff::query()->where('work_group_id', $group->getKey())->with('shiftType')->get();
+        $minimums = GroupMinStaff::query()->where('work_group_id', $group->getKey())->with('shiftType')->get()->keyBy('shift_type_id');
+        $patterns = $this->patterns->patternsOf($group->getKey());
         $warnings = [];
 
         for ($day = CarbonImmutable::instance($request->starts_on); $day->lte($request->ends_on); $day = $day->addDay()) {
             $date = $day->toDateString();
+            $label = $day->format('j/n');
 
             $memberIds = EmployeeGroupAssignment::query()
                 ->where('work_group_id', $group->getKey())
@@ -54,40 +59,31 @@ class LeaveAvailability
                 $warnings[] = [
                     'type' => 'concurrency',
                     'date' => $date,
-                    'message' => "{$date}: عدد المجازين في {$group->name} سيصبح ".($onLeave + 1)." والحد {$limit}.",
+                    'message' => "{$label}: عدد المجازين في {$group->name} سيصبح ".($onLeave + 1)." والحد {$limit}.",
                 ];
             }
 
-            foreach ($minimums as $minimum) {
-                $scheduled = $this->scheduledCount($group->getKey(), $date, $minimum->shift_type_id, $employee->getKey());
+            // Its minimum is for the shift the group works that day.
+            $minimum = $minimums->get($this->patterns->plannedStepOn($day, $patterns, collect())?->shift_type_id);
+            $scheduled = $minimum === null ? 0 : $this->scheduledCount($group->getKey(), $date, $minimum->shift_type_id, $employee->getKey());
 
-                if ($scheduled < $minimum->minimum) {
-                    $warnings[] = [
-                        'type' => 'understaffed',
-                        'date' => $date,
-                        'message' => "{$date}: نوبة {$minimum->shiftType->name} ستنزل إلى {$scheduled} من {$minimum->minimum}.",
-                    ];
-                }
+            if ($minimum !== null && $scheduled < $minimum->minimum) {
+                $warnings[] = [
+                    'type' => 'understaffed',
+                    'date' => $date,
+                    'message' => "{$label}: نوبة {$minimum->shiftType->name} ستنخفض إلى {$scheduled} من {$minimum->minimum}.",
+                ];
             }
         }
 
         return $warnings;
     }
 
-    /** Scheduled working entries for one shift on one day, in the latest roster versions of the group, without this employee. */
+    /** Scheduled working entries for one shift on one day, on the group's roster at its newest version, without this employee. */
     private function scheduledCount(int $groupId, string $date, int $shiftTypeId, int $excludeEmployeeId): int
     {
-        $versionIds = Roster::query()
-            ->where('work_group_id', $groupId)
-            ->whereDate('period_start', '<=', $date)
-            ->whereDate('period_end', '>=', $date)
-            ->get()
-            ->map(fn (Roster $roster) => $roster->latestVersion()?->getKey())
-            ->filter()
-            ->values();
-
         return RosterEntry::query()
-            ->whereIn('roster_version_id', $versionIds)
+            ->where('roster_version_id', $this->selection->rosterFor($groupId, CarbonImmutable::parse($date))?->latestVersion()?->getKey())
             ->whereDate('work_date', $date)
             ->where('shift_type_id', $shiftTypeId)
             ->where('status', RosterEntry::STATUS_SCHEDULED)

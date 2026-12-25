@@ -7,7 +7,6 @@ use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\PointClaim;
 use App\Models\RosterEntry;
-use App\Models\RosterVersion;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
@@ -20,11 +19,13 @@ class EmployeePortal
     public function __construct(
         private LeaveLedger $ledger,
         private PointsService $points,
+        private Schedule $schedule,
+        private RosterSelection $selection,
     ) {}
 
     /**
      * @return array{
-     *     upcoming: Collection<int, RosterEntry>,
+     *     schedule: list<array{date: string, weekday: string, label: string, kind: string, time: ?string, call_sign: ?string, cover: bool}>,
      *     balances: array<string, int>,
      *     leaves: Collection<int, LeaveRequest>,
      *     points: array{balance: int, earned: int, redeemed: int},
@@ -33,15 +34,6 @@ class EmployeePortal
      */
     public function summary(Employee $employee, CarbonImmutable $today): array
     {
-        $upcoming = RosterEntry::query()
-            ->whereIn('roster_version_id', RosterVersion::currentIds())
-            ->where('employee_id', $employee->getKey())
-            ->whereIn('status', [RosterEntry::STATUS_SCHEDULED, RosterEntry::STATUS_COVER, RosterEntry::STATUS_LEAVE])
-            ->whereBetween('work_date', [$today->toDateString(), $today->addDays(14)->toDateString()])
-            ->with('shiftType')
-            ->orderBy('starts_at')
-            ->get();
-
         $balances = [];
 
         foreach (LeaveType::query()->where('has_balance', true)->get() as $type) {
@@ -49,7 +41,7 @@ class EmployeePortal
         }
 
         return [
-            'upcoming' => $upcoming,
+            'schedule' => $this->schedule($employee, $today),
             'balances' => $balances,
             'leaves' => LeaveRequest::query()
                 ->where('employee_id', $employee->getKey())
@@ -69,5 +61,53 @@ class EmployeePortal
                 ->limit(10)
                 ->get(),
         ];
+    }
+
+    /**
+     * The next two weeks as published: each day's shift, day off or leave. A schedule still being made is not shown.
+     *
+     * @return list<array{date: string, weekday: string, label: string, kind: string, time: ?string, call_sign: ?string, cover: bool}>
+     */
+    private function schedule(Employee $employee, CarbonImmutable $today): array
+    {
+        $to = $today->addDays(14);
+        $entries = $this->schedule->entries($this->selection->published($today, $to), $employee->getKey())
+            ->sortByDesc(fn (RosterEntry $entry): bool => $entry->isOnShift())
+            ->groupBy(fn (RosterEntry $entry): string => $entry->work_date->toDateString());
+        $leaves = $this->schedule->leaves($today, $to, $employee->getKey());
+        $days = [];
+
+        for ($day = $today; $day->lte($to); $day = $day->addDay()) {
+            $date = $day->toDateString();
+            $weekday = $day->locale('ar')->translatedFormat('l');
+
+            foreach ($entries->get($date, collect()) as $entry) {
+                $days[] = [
+                    'date' => $date,
+                    'weekday' => $weekday,
+                    'label' => $entry->stateTitle(),
+                    'kind' => $entry->stateKey(),
+                    'time' => $entry->isOnShift() ? $entry->starts_at->format('H:i').' – '.$entry->ends_at->format('H:i') : null,
+                    'call_sign' => $entry->isOnShift() && $entry->callSign !== null ? SheetLayout::callSignLabel($entry->callSign->code) : null,
+                    'cover' => $entry->status === RosterEntry::STATUS_COVER,
+                ];
+            }
+
+            $leave = $leaves->get(Schedule::key($employee->getKey(), $date));
+
+            if (! $entries->has($date) && $leave !== null) {
+                $days[] = [
+                    'date' => $date,
+                    'weekday' => $weekday,
+                    'label' => $leave->leaveType->label(),
+                    'kind' => RosterEntry::STATUS_LEAVE,
+                    'time' => null,
+                    'call_sign' => null,
+                    'cover' => false,
+                ];
+            }
+        }
+
+        return $days;
     }
 }

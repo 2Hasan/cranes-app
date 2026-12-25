@@ -36,6 +36,28 @@ class PointClaim extends Model
         ];
     }
 
+    public static function statusLabel(string $status): string
+    {
+        return match ($status) {
+            self::STATUS_ELIGIBLE => 'مستحقة',
+            self::STATUS_REQUESTED => 'مطلوبة',
+            self::STATUS_APPROVED => 'معتمدة ومصروفة',
+            self::STATUS_REJECTED => 'مرفوضة',
+            default => $status,
+        };
+    }
+
+    /** The colour of a status, as Filament names it. */
+    public static function statusColor(string $status): string
+    {
+        return match ($status) {
+            self::STATUS_ELIGIBLE, self::STATUS_REQUESTED => 'warning',
+            self::STATUS_APPROVED => 'success',
+            self::STATUS_REJECTED => 'danger',
+            default => 'gray',
+        };
+    }
+
     /** @return BelongsTo<Employee, $this> */
     public function employee(): BelongsTo
     {

@@ -4,14 +4,15 @@ namespace App\Providers\Filament;
 
 use App\Filament\Employee\Pages\EmployeeLogin;
 use App\Filament\Employee\Pages\MyDashboard;
+use App\Filament\Palette;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
 use Filament\Http\Middleware\DispatchServingFilamentEvent;
 use Filament\Panel;
 use Filament\PanelProvider;
-use Filament\Support\Colors\Color;
 use Filament\Support\Enums\Width;
+use Illuminate\Contracts\View\View;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
@@ -30,13 +31,13 @@ class EmployeePanelProvider extends PanelProvider
             ->id('me')
             ->path('me')
             ->login(EmployeeLogin::class)
-            ->brandName('متابعة الرافعات — بياناتي')
-            ->font('Tajawal')
+            ->brandName('متابعة الرافعات')
+            ->brandLogo(fn (): View => view('components.brand'))
+            ->font('IBM Plex Sans Arabic')
             ->viteTheme('resources/css/filament/employee/theme.css')
-            ->colors([
-                'primary' => Color::Teal,
-            ])
-            ->maxContentWidth(Width::FourExtraLarge)
+            ->colors(Palette::colors())
+            ->maxContentWidth(Width::SixExtraLarge)
+            ->navigation(false)
             ->discoverPages(in: app_path('Filament/Employee/Pages'), for: 'App\Filament\Employee\Pages')
             ->pages([
                 MyDashboard::class,

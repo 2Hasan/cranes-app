@@ -8,8 +8,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
 /**
- * Which roster versions are on show on each day when the groups are seen together: one roster per group, at its
- * newest version, drafts included.
+ * Which roster versions are on show on each day when the groups are seen together: one roster per group.
  */
 class RosterSelection
 {
@@ -25,6 +24,29 @@ class RosterSelection
     }
 
     /**
+     * The published schedule alone: each group's approved roster, at its newest approved version.
+     *
+     * @return array<string, list<int>> Version ids by date.
+     */
+    public function published(CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        $published = $this->rosters($from, $to)
+            ->filter($this->isPublished(...))
+            ->each(fn (Roster $roster) => $roster->setRelation('versions', $roster->versions
+                ->filter(fn (RosterVersion $version): bool => $version->isApproved())));
+
+        return $this->byDate($from, $to, $published);
+    }
+
+    /** The roster that counts for a group on a day: the published one, or else the newest draft. */
+    public function rosterFor(int $groupId, CarbonImmutable $day): ?Roster
+    {
+        $own = $this->rosters($day, $day)->where('work_group_id', $groupId);
+
+        return $own->filter($this->isPublished(...))->last() ?? $own->last();
+    }
+
+    /**
      * The same for the roster page, where the viewed roster stands for its own group.
      *
      * @return array<string, list<int>> Version ids by date.
@@ -36,6 +58,16 @@ class RosterSelection
         $own = $viewed->latestVersion();
 
         return $this->byDate($from, $to, $others, $own === null ? [] : [$own->getKey()]);
+    }
+
+    /**
+     * The same for every day of the viewed roster's period.
+     *
+     * @return array<string, list<int>> Version ids by date.
+     */
+    public function period(Roster $viewed): array
+    {
+        return $this->alongside($viewed, CarbonImmutable::instance($viewed->period_start), CarbonImmutable::instance($viewed->period_end));
     }
 
     /** @return Collection<int, Roster> */
@@ -57,9 +89,6 @@ class RosterSelection
      */
     private function byDate(CarbonImmutable $from, CarbonImmutable $to, Collection $rosters, array $always = []): array
     {
-        $isPublished = fn (Roster $roster): bool => $roster->versions
-            ->contains(fn (RosterVersion $version): bool => $version->isApproved());
-
         $byDate = [];
 
         for ($day = $from; $day->lte($to); $day = $day->addDay()) {
@@ -69,9 +98,7 @@ class RosterSelection
                 ->filter(fn (Roster $roster): bool => $roster->period_start->toDateString() <= $date
                     && $roster->period_end->toDateString() >= $date)
                 ->groupBy('work_group_id')
-                ->flatMap(fn (Collection $own): Collection => $own->contains($isPublished)
-                    ? $own->filter($isPublished)
-                    : $own->take(-1))
+                ->map(fn (Collection $own): Roster => $own->filter($this->isPublished(...))->last() ?? $own->last())
                 ->map(fn (Roster $roster): int => $roster->versions->sortBy('version_no')->last()->getKey())
                 ->values()
                 ->all();
@@ -80,5 +107,10 @@ class RosterSelection
         }
 
         return $byDate;
+    }
+
+    private function isPublished(Roster $roster): bool
+    {
+        return $roster->versions->contains(fn (RosterVersion $version): bool => $version->isApproved());
     }
 }

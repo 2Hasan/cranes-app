@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\GroupMinStaff;
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
 /**
@@ -12,7 +13,10 @@ use Illuminate\Support\Collection;
  */
 class RosterChecker
 {
-    public function __construct(private RestRuleEngine $rules) {}
+    public function __construct(
+        private RestRuleEngine $rules,
+        private PatternResolver $patterns,
+    ) {}
 
     /**
      * @return array{findings: list<array<string, mixed>>, understaffed: list<array<string, mixed>>}
@@ -31,6 +35,36 @@ class RosterChecker
         return [
             'findings' => $this->restFindings($entries),
             'understaffed' => $this->understaffed($version, $entries),
+        ];
+    }
+
+    /**
+     * The same in words: what stops an approval, and what it needs a reason for. Each line names who and when.
+     *
+     * @param  array{findings: list<array<string, mixed>>, understaffed: list<array<string, mixed>>}|null  $checked  What check() gave, when it was already called.
+     * @return array{blocks: list<string>, warnings: list<string>}
+     */
+    public function describe(RosterVersion $version, ?array $checked = null): array
+    {
+        $checked ??= $this->check($version);
+        $findings = collect($checked['findings'])->map(fn (array $finding): array => [
+            'blocks' => $finding['severity'] === RestRuleEngine::SEVERITY_BLOCK,
+            'line' => $finding['employee'].' يوم '.CarbonImmutable::parse($finding['date'])->format('j/n').': '.$finding['message'],
+        ]);
+
+        return [
+            'blocks' => $findings->where('blocks', true)->pluck('line')->values()->all(),
+            'warnings' => [
+                ...$findings->where('blocks', false)->pluck('line'),
+                ...array_map(fn (array $shortage): string => sprintf(
+                    '%s يوم %s، نوبة %s: %d من %d',
+                    $version->roster->group->name,
+                    CarbonImmutable::parse($shortage['date'])->format('j/n'),
+                    $shortage['shift'],
+                    $shortage['count'],
+                    $shortage['minimum'],
+                ), $checked['understaffed']),
+            ],
         ];
     }
 
@@ -63,6 +97,8 @@ class RosterChecker
     }
 
     /**
+     * A minimum is for the days the group's own pattern puts it on that shift. On the others it is on another shift or off.
+     *
      * @param  Collection<int, RosterEntry>  $entries
      * @return list<array<string, mixed>>
      */
@@ -71,28 +107,28 @@ class RosterChecker
         $minimums = GroupMinStaff::query()
             ->where('work_group_id', $version->roster->work_group_id)
             ->with('shiftType')
-            ->get();
+            ->get()
+            ->keyBy('shift_type_id');
 
+        if ($minimums->isEmpty()) {
+            return [];
+        }
+
+        $patterns = $this->patterns->patternsOf($version->roster->work_group_id);
         $counts = $entries->groupBy(fn (RosterEntry $entry): string => $entry->work_date->toDateString().'|'.$entry->shift_type_id);
         $shortages = [];
 
-        foreach ($minimums as $minimum) {
-            $day = $version->roster->period_start->copy();
+        for ($day = CarbonImmutable::instance($version->roster->period_start); $day->lte($version->roster->period_end); $day = $day->addDay()) {
+            $minimum = $minimums->get($this->patterns->plannedStepOn($day, $patterns, collect())?->shift_type_id);
+            $count = $counts->get($day->toDateString().'|'.$minimum?->shift_type_id)?->count() ?? 0;
 
-            while ($day->lte($version->roster->period_end)) {
-                $key = $day->toDateString().'|'.$minimum->shift_type_id;
-                $count = $counts->get($key)?->count() ?? 0;
-
-                if ($count < $minimum->minimum) {
-                    $shortages[] = [
-                        'date' => $day->toDateString(),
-                        'shift' => $minimum->shiftType->name,
-                        'count' => $count,
-                        'minimum' => $minimum->minimum,
-                    ];
-                }
-
-                $day = $day->addDay();
+            if ($minimum !== null && $count < $minimum->minimum) {
+                $shortages[] = [
+                    'date' => $day->toDateString(),
+                    'shift' => $minimum->shiftType->name,
+                    'count' => $count,
+                    'minimum' => $minimum->minimum,
+                ];
             }
         }
 

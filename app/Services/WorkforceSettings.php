@@ -18,7 +18,6 @@ class WorkforceSettings
         'max_consecutive_days' => 6,
         'leave_year_start' => '01-01',
         'annual_leave_days' => 30,
-        'leave_carry_over_cap_days' => 10,
         'default_concurrent_leave_limit' => 2,
         'reward_near_threshold_percent' => 80,
         'call_sign_mode' => 'per_employee',

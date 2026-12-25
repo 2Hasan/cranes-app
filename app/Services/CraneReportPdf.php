@@ -30,7 +30,7 @@ class CraneReportPdf
         $html = View::make('reports.crane', [
             'crane' => $crane,
             'schedule' => $this->schedule->for($crane),
-            'generatedAt' => now()->format('Y-m-d H:i'),
+            'generatedAt' => now()->format('j/n/Y H:i'),
         ])->render();
 
         $tempDirectory = storage_path('app/mpdf');

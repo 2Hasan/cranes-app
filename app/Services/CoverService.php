@@ -7,8 +7,8 @@ use App\Enums\WorkType;
 use App\Models\CoverAssignment;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
-use App\Models\Roster;
 use App\Models\RosterEntry;
+use App\Models\RosterVersion;
 use App\Models\ShiftType;
 use App\Models\User;
 use App\Models\WorkGroup;
@@ -27,6 +27,7 @@ class CoverService
     public function __construct(
         private RestRuleEngine $rules,
         private RosterVersioner $versioner,
+        private RosterSelection $selection,
         private AuditLogger $audit,
     ) {}
 
@@ -91,33 +92,19 @@ class CoverService
         $shift = $cover->shiftType;
 
         return DB::transaction(function () use ($cover, $by, $day, $shift): CoverAssignment {
-            $roster = Roster::query()
-                ->where('work_group_id', $cover->work_group_id)
-                ->whereDate('period_start', '<=', $day->toDateString())
-                ->whereDate('period_end', '>=', $day->toDateString())
-                ->first();
+            $roster = $this->selection->rosterFor($cover->work_group_id, $day);
 
-            if ($roster === null || $roster->latestVersion() === null) {
+            if ($roster === null) {
                 throw ValidationException::withMessages(['roster' => 'لا يوجد جدول لهذه المجموعة يغطي هذا التاريخ.']);
             }
 
-            $latest = $roster->latestVersion();
-            $target = $latest->isApproved()
-                ? $this->versioner->newDraft($roster, $by, 'تكليف تغطية معتمد')
-                : $latest;
-
-            $start = CarbonImmutable::parse($day->toDateString().' '.$shift->starts_at);
-
-            RosterEntry::query()->create([
-                'roster_version_id' => $target->getKey(),
-                'employee_id' => $cover->employee_id,
-                'work_date' => $day->toDateString(),
-                'shift_type_id' => $shift->getKey(),
-                'status' => RosterEntry::STATUS_COVER,
-                'source' => RosterEntry::SOURCE_COVER,
-                'starts_at' => $start->toDateTimeString(),
-                'ends_at' => $start->addMinutes($shift->durationMinutes())->toDateTimeString(),
-            ]);
+            $this->versioner->amend(
+                $roster,
+                $by,
+                "تغطية معتمدة: {$cover->employee->full_name}",
+                affects: fn (RosterVersion $version): bool => true,
+                change: fn (RosterVersion $version) => $this->place($version, $cover, $shift, $day),
+            );
 
             $cover->update([
                 'status' => CoverAssignment::STATUS_APPROVED,
@@ -125,10 +112,39 @@ class CoverService
                 'approved_at' => now(),
             ]);
 
-            $this->audit->record(action: 'cover.approve', subject: $cover, after: ['roster_version' => $target->version_no]);
+            $this->audit->record(action: 'cover.approve', subject: $cover, after: ['roster_version' => $roster->latestVersion()->version_no]);
 
             return $cover;
         });
+    }
+
+    /** Someone off that day in the same group covers in place of the day off; one already on a shift cannot. */
+    private function place(RosterVersion $version, CoverAssignment $cover, ShiftType $shift, CarbonImmutable $day): void
+    {
+        $entry = RosterEntry::query()->firstOrNew([
+            'roster_version_id' => $version->getKey(),
+            'employee_id' => $cover->employee_id,
+            'work_date' => $day->toDateString(),
+        ]);
+
+        if ($entry->isWorking()) {
+            throw ValidationException::withMessages(['conflict' => sprintf(
+                '%s له نوبة (%s) في جدول هذه المجموعة في نفس اليوم. اختر المجموعة التي تعمل على نوبة التغطية.',
+                $cover->employee->full_name,
+                $entry->shiftType->name,
+            )]);
+        }
+
+        $start = CarbonImmutable::parse($day->toDateString().' '.$shift->starts_at);
+
+        $entry->fill([
+            'shift_type_id' => $shift->getKey(),
+            'off_label' => null,
+            'status' => RosterEntry::STATUS_COVER,
+            'source' => RosterEntry::SOURCE_COVER,
+            'starts_at' => $start->toDateTimeString(),
+            'ends_at' => $start->addMinutes($shift->durationMinutes())->toDateTimeString(),
+        ])->save();
     }
 
     public function reject(CoverAssignment $cover, User $by, string $reason): CoverAssignment
@@ -239,13 +255,7 @@ class CoverService
             return [];
         }
 
-        $roster = Roster::query()
-            ->where('work_group_id', $group->getKey())
-            ->whereDate('period_start', '<=', $day->toDateString())
-            ->whereDate('period_end', '>=', $day->toDateString())
-            ->first();
-
-        $version = $roster?->latestVersion();
+        $version = $this->selection->rosterFor($group->getKey(), $day)?->latestVersion();
 
         if ($version === null) {
             return [];

@@ -27,6 +27,7 @@ class ManageEmployees extends ManageRecords
                 ->using(fn (array $data) => EmployeeForm::save(null, $data)),
             Action::make('previewImport')
                 ->label('معاينة استيراد Excel')
+                ->modalSubmitActionLabel('معاينة')
                 ->icon('heroicon-o-arrow-up-tray')
                 ->color('gray')
                 ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)

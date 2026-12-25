@@ -9,14 +9,17 @@ use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Services\AuditLogger;
+use App\Services\LeaveAvailability;
 use App\Services\LeaveReport;
 use App\Services\LeaveRequests as LeaveRequestService;
 use App\Services\TabularReportPdf;
 use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -28,6 +31,7 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Support\HtmlString;
 use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Facades\Excel;
 use UnitEnum;
@@ -55,14 +59,7 @@ class LeaveRequestResource extends Resource
 
     public static function statusLabel(string $status): string
     {
-        return match ($status) {
-            LeaveRequest::STATUS_REQUESTED => 'مقدّمة',
-            LeaveRequest::STATUS_APPROVED => 'معتمدة',
-            LeaveRequest::STATUS_REJECTED => 'مرفوضة',
-            LeaveRequest::STATUS_CANCELLED => 'ملغاة',
-            LeaveRequest::STATUS_TAKEN => 'تمت',
-            default => $status,
-        };
+        return LeaveRequest::statusLabel($status);
     }
 
     public static function table(Table $table): Table
@@ -72,17 +69,16 @@ class LeaveRequestResource extends Resource
             ->columns([
                 TextColumn::make('employee.full_name')->label('الموظف')->searchable(),
                 TextColumn::make('leaveType.name')->label('النوع'),
-                TextColumn::make('starts_on')->label('من')->date('Y-m-d'),
-                TextColumn::make('ends_on')->label('إلى')->date('Y-m-d'),
+                TextColumn::make('starts_on')->label('من')->date('j/n/Y'),
+                TextColumn::make('ends_on')->label('إلى')->date('j/n/Y'),
                 TextColumn::make('days')
                     ->label('المدة')
-                    ->formatStateUsing(fn ($state, LeaveRequest $record): string => $record->hours !== null
-                        ? rtrim(rtrim(number_format((float) $record->hours, 2), '0'), '.').' ساعة'
-                        : $state.' يوم'),
+                    ->formatStateUsing(fn ($state, LeaveRequest $record): string => LeaveRequest::length((int) $state, $record->hours !== null ? (float) $record->hours : null)),
                 TextColumn::make('status')
                     ->label('الحالة')
                     ->badge()
-                    ->formatStateUsing(fn (string $state): string => self::statusLabel($state)),
+                    ->formatStateUsing(fn (string $state): string => self::statusLabel($state))
+                    ->color(fn (string $state): string => LeaveRequest::statusColor($state)),
             ])
             ->filters([
                 SelectFilter::make('status')
@@ -100,6 +96,7 @@ class LeaveRequestResource extends Resource
                 ...self::reportActions(),
                 Action::make('submit')
                     ->label('طلب إجازة')
+                    ->modalSubmitActionLabel('إرسال الطلب')
                     ->icon('heroicon-o-plus')
                     ->visible(fn (): bool => auth()->user()?->can('leave.request') ?? false)
                     ->schema([
@@ -166,13 +163,23 @@ class LeaveRequestResource extends Resource
                 Action::make('approve')
                     ->label('اعتماد')
                     ->color('success')
-                    ->visible(fn (LeaveRequest $record): bool => $record->status === LeaveRequest::STATUS_REQUESTED
-                        && (auth()->user()?->can('leave.approve') ?? false))
-                    ->schema([
-                        Textarea::make('exception_reason')
-                            ->label('سبب الاستثناء (مطلوب عند وجود تحذيرات)')
-                            ->maxLength(500),
-                    ])
+                    ->visible(fn (LeaveRequest $record): bool => $record->status === LeaveRequest::STATUS_REQUESTED && self::canDecide($record))
+                    ->modalHeading('اعتماد الإجازة')
+                    ->modalDescription(fn (LeaveRequest $record): string => self::describe($record))
+                    ->modalSubmitActionLabel('اعتماد')
+                    ->schema(function (LeaveRequest $record): array {
+                        $warnings = app(LeaveAvailability::class)->warnings($record);
+
+                        return $warnings === [] ? [] : [
+                            Placeholder::make('warnings')
+                                ->label('ما يخالفه هذا الاعتماد')
+                                ->content(new HtmlString(collect($warnings)->map(fn (array $warning): string => '<p>'.e($warning['message']).'</p>')->implode(''))),
+                            Textarea::make('exception_reason')
+                                ->label('سبب الاستثناء')
+                                ->required()
+                                ->maxLength(500),
+                        ];
+                    })
                     ->action(function (LeaveRequest $record, array $data): void {
                         try {
                             app(LeaveRequestService::class)->approve($record, auth()->user(), $data['exception_reason'] ?? null);
@@ -187,8 +194,10 @@ class LeaveRequestResource extends Resource
                 Action::make('reject')
                     ->label('رفض')
                     ->color('danger')
-                    ->visible(fn (LeaveRequest $record): bool => $record->status === LeaveRequest::STATUS_REQUESTED
-                        && (auth()->user()?->can('leave.approve') ?? false))
+                    ->visible(fn (LeaveRequest $record): bool => $record->status === LeaveRequest::STATUS_REQUESTED && self::canDecide($record))
+                    ->modalHeading('رفض الطلب')
+                    ->modalDescription(fn (LeaveRequest $record): string => self::describe($record))
+                    ->modalSubmitActionLabel('رفض')
                     ->schema([
                         Textarea::make('reason')->label('سبب الرفض')->required()->maxLength(500),
                     ])
@@ -203,62 +212,75 @@ class LeaveRequestResource extends Resource
 
                         Notification::make()->title('تم رفض الطلب')->success()->send();
                     }),
-                Action::make('cancel')
-                    ->label('إلغاء')
-                    ->color('gray')
-                    ->visible(fn (LeaveRequest $record): bool => in_array($record->status, [LeaveRequest::STATUS_REQUESTED, LeaveRequest::STATUS_APPROVED], true)
-                        && (auth()->user()?->can('leave.approve') ?? false))
-                    ->schema([
-                        Textarea::make('reason')->label('سبب الإلغاء')->required()->maxLength(500),
-                    ])
-                    ->action(function (LeaveRequest $record, array $data): void {
-                        try {
-                            app(LeaveRequestService::class)->cancel($record, auth()->user(), $data['reason']);
-                        } catch (ValidationException $exception) {
-                            Notification::make()->title('لم يُلغَ الطلب')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
+                ActionGroup::make([
+                    Action::make('attachments')
+                        ->label('المرفقات')
+                        ->color('gray')
+                        ->visible(fn (LeaveRequest $record): bool => $record->attachments()->exists()
+                            && (auth()->user()?->can('leave.approve') ?? false))
+                        ->modalHeading('مرفقات الإجازة')
+                        ->modalContent(fn (LeaveRequest $record) => view('filament.leave-requests.attachments', [
+                            'attachments' => $record->attachments,
+                        ]))
+                        ->modalSubmitAction(false)
+                        ->modalCancelActionLabel('إغلاق'),
+                    Action::make('cancel')
+                        ->label('إلغاء')
+                        ->modalSubmitActionLabel('إلغاء الإجازة')
+                        ->modalCancelActionLabel('رجوع')
+                        ->color('gray')
+                        ->visible(fn (LeaveRequest $record): bool => in_array($record->status, [LeaveRequest::STATUS_REQUESTED, LeaveRequest::STATUS_APPROVED], true)
+                            && (auth()->user()?->can('leave.approve') ?? false))
+                        ->schema([
+                            Textarea::make('reason')->label('سبب الإلغاء')->required()->maxLength(500),
+                        ])
+                        ->action(function (LeaveRequest $record, array $data): void {
+                            try {
+                                app(LeaveRequestService::class)->cancel($record, auth()->user(), $data['reason']);
+                            } catch (ValidationException $exception) {
+                                Notification::make()->title('لم يُلغَ الطلب')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
 
-                            return;
-                        }
+                                return;
+                            }
 
-                        Notification::make()->title('تم إلغاء الطلب')->success()->send();
-                    }),
-                Action::make('deleteRequest')
-                    ->label('حذف')
-                    ->color('danger')
-                    ->visible(fn (LeaveRequest $record): bool => in_array($record->status, [LeaveRequest::STATUS_REQUESTED, LeaveRequest::STATUS_REJECTED, LeaveRequest::STATUS_CANCELLED], true)
-                        && (auth()->user()?->can('leave.approve') ?? false))
-                    ->requiresConfirmation()
-                    ->modalDescription('يُحذف الطلب نهائياً. الطلب المعتمد يُلغى بدلاً من حذفه ليبقى أثره في الرصيد.')
-                    ->action(function (LeaveRequest $record): void {
-                        app(AuditLogger::class)->record(
-                            action: 'leave.delete',
-                            subject: $record,
-                            before: [
-                                'status' => $record->status,
-                                'starts_on' => $record->starts_on->toDateString(),
-                                'ends_on' => $record->ends_on->toDateString(),
-                            ],
-                        );
+                            Notification::make()->title('تم إلغاء الطلب')->success()->send();
+                        }),
+                    Action::make('deleteRequest')
+                        ->label('حذف')
+                        ->color('danger')
+                        ->visible(fn (LeaveRequest $record): bool => in_array($record->status, [LeaveRequest::STATUS_REQUESTED, LeaveRequest::STATUS_REJECTED, LeaveRequest::STATUS_CANCELLED], true)
+                            && (auth()->user()?->can('leave.approve') ?? false))
+                        ->requiresConfirmation()
+                        ->modalDescription('يُحذف الطلب نهائياً. الطلب المعتمد يُلغى بدلاً من حذفه ليبقى أثره في الرصيد.')
+                        ->action(function (LeaveRequest $record): void {
+                            app(AuditLogger::class)->record(
+                                action: 'leave.delete',
+                                subject: $record,
+                                before: [
+                                    'status' => $record->status,
+                                    'starts_on' => $record->starts_on->toDateString(),
+                                    'ends_on' => $record->ends_on->toDateString(),
+                                ],
+                            );
 
-                        $record->delete();
+                            $record->delete();
 
-                        Notification::make()->title('تم حذف الطلب')->success()->send();
-                    }),
-                Action::make('attachments')
-                    ->label('المرفقات')
-                    ->color('gray')
-                    ->visible(fn (LeaveRequest $record): bool => $record->attachments()->exists()
-                        && (auth()->user()?->can('leave.approve') ?? false))
-                    ->modalHeading('مرفقات الإجازة')
-                    ->modalContent(fn (LeaveRequest $record) => view('filament.leave-requests.attachments', [
-                        'attachments' => $record->attachments,
-                    ]))
-                    ->modalSubmitAction(false)
-                    ->modalCancelActionLabel('إغلاق'),
+                            Notification::make()->title('تم حذف الطلب')->success()->send();
+                        }),
+                ]),
             ])
             ->emptyStateHeading('لا توجد طلبات إجازات')
             ->emptyStateDescription('الجدول يعرض الطلبات بانتظار الاعتماد افتراضياً. غيّر فلتر الحالة لرؤية الباقي.')
             ->emptyStateIcon(Heroicon::OutlinedInboxArrowDown);
+    }
+
+    /** Who the leave is for, its type and its days, for the dialogs that decide on it. */
+    private static function describe(LeaveRequest $request): string
+    {
+        $from = $request->starts_on->format('j/n/Y');
+        $to = $request->ends_on->format('j/n/Y');
+
+        return $request->employee->full_name.'، '.$request->leaveType->label().($from === $to ? " يوم {$from}" : " من {$from} إلى {$to}");
     }
 
     public static function getPages(): array
@@ -293,6 +315,7 @@ class LeaveRequestResource extends Resource
         return [
             Action::make('reportPdf')
                 ->label('تقرير الإجازات PDF')
+                ->modalSubmitActionLabel('تنزيل التقرير')
                 ->color('gray')
                 ->visible(fn (): bool => auth()->user()?->can('leave.approve') ?? false)
                 ->schema($period())
@@ -303,7 +326,7 @@ class LeaveRequestResource extends Resource
 
                     $pdf = app(TabularReportPdf::class)->render(
                         'تقرير الإجازات',
-                        $from->toDateString().' – '.$to->toDateString(),
+                        'من '.$from->format('j/n/Y').' إلى '.$to->format('j/n/Y'),
                         $report['headings'],
                         $report['rows'],
                     );
@@ -314,6 +337,7 @@ class LeaveRequestResource extends Resource
                 }),
             Action::make('reportExcel')
                 ->label('تقرير الإجازات Excel')
+                ->modalSubmitActionLabel('تنزيل التقرير')
                 ->color('gray')
                 ->visible(fn (): bool => auth()->user()?->can('leave.approve') ?? false)
                 ->schema($period())
@@ -323,6 +347,13 @@ class LeaveRequestResource extends Resource
                     return Excel::download(new TabularExport($report['headings'], $report['rows']), 'leave-report.xlsx');
                 }),
         ];
+    }
+
+    private static function canDecide(LeaveRequest $record): bool
+    {
+        $user = auth()->user();
+
+        return $user !== null && $user->can('leave.approve') && $record->leaveType->canBeDecidedBy($user);
     }
 
     /** An hourly leave type is one measured in hours; its request has no end date. */

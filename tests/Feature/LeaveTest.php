@@ -9,6 +9,7 @@ use App\Models\LeaveType;
 use App\Models\Roster;
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
+use App\Models\Setting;
 use App\Models\ShiftType;
 use App\Models\User;
 use App\Models\WorkGroup;
@@ -94,19 +95,19 @@ class LeaveTest extends TestCase
         $this->assertSame(30, $ledger->balance($this->employee, $this->annual));
     }
 
-    public function test_only_the_carry_over_cap_survives_into_the_next_year(): void
+    public function test_the_whole_remaining_balance_carries_into_the_next_year(): void
     {
+        // The cap an earlier version saved from the settings page.
+        Setting::query()->create(['key' => 'leave_carry_over_cap_days', 'value' => ['value' => 10]]);
         $ledger = app(LeaveLedger::class);
 
         $ledger->accrueAnnual($this->employee, $this->annual, 2027);
         app(LeaveRequests::class)->approve($this->leave($this->annual, '2027-02-01', '2027-02-05'), $this->user);
         $this->assertSame(25, $ledger->balance($this->employee, $this->annual));
 
-        // 25 left; the cap is 10, so 15 expire and the new year's 30 days come on top.
         $ledger->accrueAnnual($this->employee, $this->annual, 2028);
 
-        $this->assertSame(40, $ledger->balance($this->employee, $this->annual));
-        $this->assertDatabaseHas('leave_ledger_entries', ['kind' => 'expiry', 'amount' => -15]);
+        $this->assertSame(55, $ledger->balance($this->employee, $this->annual));
     }
 
     public function test_the_yearly_command_credits_the_current_year_and_is_safe_to_rerun(): void
@@ -182,7 +183,7 @@ class LeaveTest extends TestCase
         $this->assertNotNull($leaveEntry->shift_type_id);
     }
 
-    public function test_approval_on_an_approved_roster_creates_a_new_draft_with_the_leave(): void
+    public function test_approval_on_an_approved_roster_makes_a_new_approved_version_with_the_leave(): void
     {
         $this->everydayPattern();
         $roster = app(RosterGenerator::class)->generate(
@@ -198,7 +199,7 @@ class LeaveTest extends TestCase
         $latest = Roster::query()->findOrFail($roster->getKey())->latestVersion();
 
         $this->assertSame(2, $latest->version_no);
-        $this->assertFalse($latest->isApproved());
+        $this->assertTrue($latest->isApproved());
         $this->assertSame(1, $latest->entries()->where('status', RosterEntry::STATUS_LEAVE)->count());
     }
 
@@ -243,7 +244,8 @@ class LeaveTest extends TestCase
         try {
             app(LeaveRequests::class)->approve($other, $this->user);
             $this->fail('The approval passed without an exception reason.');
-        } catch (ValidationException) {
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('1/2: عدد المجازين في '.$this->group->name.' سيصبح 2 والحد 1.', $exception->errors()['exception_reason'][0]);
         }
 
         $approved = app(LeaveRequests::class)->approve($other, $this->user, 'حالة طارئة');

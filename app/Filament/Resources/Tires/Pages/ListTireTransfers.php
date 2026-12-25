@@ -35,43 +35,9 @@ class ListTireTransfers extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
-            Action::make('intake')
-                ->label('إضافة مطاط لموقع')
-                ->visible(fn (): bool => auth()->user()?->can('tires.intake') ?? false)
-                ->icon('heroicon-o-plus')
-                ->schema([
-                    self::siteNameField('site_name', 'الموقع'),
-                    self::ownerNameField(),
-                    TextInput::make('quantity')
-                        ->label('العدد')
-                        ->numeric()
-                        ->minValue(1)
-                        ->required(),
-                    DatePicker::make('received_on')
-                        ->label('التاريخ')
-                        ->default(now())
-                        ->required(),
-                    TextInput::make('note')
-                        ->label('ملاحظة')
-                        ->maxLength(500),
-                ])
-                ->action(function (array $data): void {
-                    self::runStockChange(function () use ($data): void {
-                        $stock = app(TireStock::class);
-
-                        $stock->addIntake(
-                            $stock->siteByName($data['site_name']),
-                            $stock->ownerByName($data['owner_name']),
-                            (int) $data['quantity'],
-                            Carbon::parse($data['received_on']),
-                            $data['note'] ?? null,
-                            auth()->user(),
-                        );
-                    });
-                })
-                ->successNotificationTitle('تمت إضافة المطاط'),
             Action::make('transfer')
                 ->label('نقل مطاط')
+                ->modalSubmitActionLabel('نقل')
                 ->visible(fn (): bool => auth()->user()?->can('tires.transfer') ?? false)
                 ->icon('heroicon-o-arrow-right-circle')
                 ->schema([
@@ -116,8 +82,45 @@ class ListTireTransfers extends ListRecords
                     });
                 })
                 ->successNotificationTitle('تم تسجيل النقل'),
+            Action::make('intake')
+                ->label('إضافة مطاط لموقع')
+                ->color('gray')
+                ->visible(fn (): bool => auth()->user()?->can('tires.intake') ?? false)
+                ->icon('heroicon-o-plus')
+                ->schema([
+                    self::siteNameField('site_name', 'الموقع'),
+                    self::ownerNameField(),
+                    TextInput::make('quantity')
+                        ->label('العدد')
+                        ->numeric()
+                        ->minValue(1)
+                        ->required(),
+                    DatePicker::make('received_on')
+                        ->label('التاريخ')
+                        ->default(now())
+                        ->required(),
+                    TextInput::make('note')
+                        ->label('ملاحظة')
+                        ->maxLength(500),
+                ])
+                ->action(function (array $data): void {
+                    self::runStockChange(function () use ($data): void {
+                        $stock = app(TireStock::class);
+
+                        $stock->addIntake(
+                            $stock->siteByName($data['site_name']),
+                            $stock->ownerByName($data['owner_name']),
+                            (int) $data['quantity'],
+                            Carbon::parse($data['received_on']),
+                            $data['note'] ?? null,
+                            auth()->user(),
+                        );
+                    });
+                })
+                ->successNotificationTitle('تمت إضافة المطاط'),
             Action::make('damage')
                 ->label('تسجيل تالف')
+                ->color('gray')
                 ->visible(fn (): bool => auth()->user()?->can('tires.damage') ?? false)
                 ->icon('heroicon-o-exclamation-triangle')
                 ->schema([
@@ -153,6 +156,7 @@ class ListTireTransfers extends ListRecords
                 ->successNotificationTitle('تم تسجيل التالف'),
             Action::make('returnToOwner')
                 ->label('رجوع مطاط للمالك')
+                ->color('gray')
                 ->visible(fn (): bool => auth()->user()?->can('tires.owner_return') ?? false)
                 ->icon('heroicon-o-arrow-uturn-left')
                 ->schema([

@@ -12,19 +12,19 @@ class DailySheetPdf
     public function __construct(private DailySheet $sheet) {}
 
     /**
-     * Renders one day's sheet as an Arabic PDF, sized for sharing.
+     * Renders one day's sheet as an Arabic PDF, sized for sharing. With $withOff it also lists those with no shift.
      */
-    public function render(CarbonImmutable $day): string
+    public function render(CarbonImmutable $day, bool $withOff = false): string
     {
-        return $this->toPdf(View::make('reports.daily-sheet', ['sheet' => $this->sheet->build($day)])->render());
+        return $this->toPdf(View::make('reports.daily-sheet', ['sheet' => $this->sheet->build($day), 'withOff' => $withOff])->render());
     }
 
     /**
      * Renders the seven days from the given day as one Arabic PDF, one day to a page.
      */
-    public function renderWeek(CarbonImmutable $from): string
+    public function renderWeek(CarbonImmutable $from, bool $withOff = false): string
     {
-        return $this->toPdf(View::make('reports.daily-sheet-week', ['sheets' => $this->sheet->week($from)])->render());
+        return $this->toPdf(View::make('reports.daily-sheet-week', ['sheets' => $this->sheet->week($from), 'withOff' => $withOff])->render());
     }
 
     private function toPdf(string $html): string

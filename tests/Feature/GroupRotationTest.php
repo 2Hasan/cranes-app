@@ -8,9 +8,7 @@ use App\Exports\RosterExport;
 use App\Filament\Pages\DailySheetPage;
 use App\Filament\Resources\Rosters\Pages\ManageRosters;
 use App\Filament\Resources\Rosters\Pages\ViewRoster;
-use App\Filament\Widgets\WorkforceOverview;
 use App\Models\CallSign;
-use App\Models\CoverAssignment;
 use App\Models\Employee;
 use App\Models\EmployeeCallSignPin;
 use App\Models\GroupPattern;
@@ -155,18 +153,18 @@ class GroupRotationTest extends TestCase
         $this->follow($group, $this->cycle());
         $this->member($group, 'موظف أ');
 
-        $labels = app(RosterGrid::class)->build($this->generate($group)->latestVersion())['rows'][0]['cells'];
+        $grid = app(RosterGrid::class)->build(app(RosterSelection::class)->period($this->generate($group)));
 
-        $this->assertSame(['نهار', 'أول ليل', 'آخر ليل', 'راحة', 'إجازة'], $labels);
+        $this->assertSame(['نهار', 'أول ليل', 'آخر ليل', 'راحة', 'إجازة الدورة'], array_column($grid['groups'][0]['rows'][0]['cells'], 'label'));
     }
 
     public function test_a_shift_is_headed_by_the_group_that_works_it_and_by_none_when_empty(): void
     {
         $group = $this->group('أ');
 
-        $day = app(RosterGrid::class)->day($this->generate($group)->latestVersion(), $this->start());
+        $day = $this->day($this->generate($group));
 
-        $this->assertSame(['أ', '', ''], $day['groups']);
+        $this->assertSame(['أ', '', ''], array_column($day['shifts'], 'groups'));
         $this->assertSame(['راحة' => [], 'إجازة' => []], $this->away($day));
     }
 
@@ -179,15 +177,13 @@ class GroupRotationTest extends TestCase
         $this->assertCount(5, $result['rosters']);
         $this->assertSame([], $result['skipped']);
 
-        $viewed = $result['rosters'][0];
-        $versions = app(RosterSelection::class)->alongside($viewed, $this->start(), $this->start()->addDays(4));
-        $days = app(RosterGrid::class)->week($viewed->latestVersion(), $this->start(), $this->start()->addDays(4), $versions);
+        $days = [$this->day($result['rosters'][0]), $this->day($result['rosters'][0], 1)];
 
         // Tuesday: أ on days, هـ on the first night, د on the last night, ج resting and ب off.
-        $this->assertSame(['أ', 'هـ', 'د'], $days[0]['groups']);
+        $this->assertSame(['أ', 'هـ', 'د'], array_column($days[0]['shifts'], 'groups'));
         $this->assertSame(['راحة' => ['موظف ج'], 'إجازة' => ['موظف ب']], $this->away($days[0]));
         // Wednesday: every group has moved one step on.
-        $this->assertSame(['ب', 'أ', 'هـ'], $days[1]['groups']);
+        $this->assertSame(['ب', 'أ', 'هـ'], array_column($days[1]['shifts'], 'groups'));
     }
 
     public function test_generating_all_groups_again_keeps_the_drafts_and_says_why_a_group_was_left_out(): void
@@ -216,22 +212,6 @@ class GroupRotationTest extends TestCase
         $this->assertSame(['2027-01-05', '2027-01-06'], $blank);
     }
 
-    public function test_the_create_button_offers_all_groups(): void
-    {
-        $this->fiveGroups();
-
-        Livewire::actingAs($this->admin)
-            ->test(ManageRosters::class)
-            ->callAction('generate', [
-                'work_group_id' => 'all',
-                'period_start' => self::START,
-                'period_end' => '2027-01-09',
-            ])
-            ->assertHasNoActionErrors();
-
-        $this->assertSame(5, Roster::query()->count());
-    }
-
     public function test_the_roster_page_shows_every_group(): void
     {
         $rosters = $this->allRosters();
@@ -241,7 +221,7 @@ class GroupRotationTest extends TestCase
             ->assertSee('موظف أ')
             ->assertSee('موظف ب')
             ->assertSee('موظف هـ')
-            ->set('gridMode', 'matrix')
+            ->set('gridMode', 'month')
             ->assertSee('المجموعة أ')
             ->assertSee('موظف هـ');
     }
@@ -250,12 +230,11 @@ class GroupRotationTest extends TestCase
     {
         $rosters = $this->allRosters();
 
-        $versions = app(RosterSelection::class)->alongside($rosters[0], $this->start(), $this->start()->addDays(4));
-        $grid = app(RosterGrid::class)->interactive($rosters[0]->latestVersion(), $versions);
+        $groups = app(RosterGrid::class)->build(app(RosterSelection::class)->period($rosters[0]))['groups'];
 
-        $this->assertSame(['نهار', 'أول ليل', 'آخر ليل', 'راحة', 'إجازة'], $grid['summaries']['أ']);
-        $this->assertSame(['إجازة', 'نهار', 'أول ليل', 'آخر ليل', 'راحة'], $grid['summaries']['ب']);
-        $this->assertSame(['أ', 'ب', 'ج', 'د', 'هـ'], array_column($grid['rows'], 'group'));
+        $this->assertSame(['نهار', 'أول ليل', 'آخر ليل', 'راحة', 'إجازة الدورة'], array_column($groups[0]['summary'], 'label'));
+        $this->assertSame(['إجازة الدورة', 'نهار', 'أول ليل', 'آخر ليل', 'راحة'], array_column($groups[1]['summary'], 'label'));
+        $this->assertSame(['أ', 'ب', 'ج', 'د', 'هـ'], array_column($groups, 'letter'));
     }
 
     public function test_two_groups_are_swapped_from_one_roster_page(): void
@@ -290,7 +269,7 @@ class GroupRotationTest extends TestCase
 
         Livewire::actingAs($this->admin)
             ->test(ViewRoster::class, ['record' => $rosters[0]->getKey()])
-            ->callAction('approve', ['reason' => 'اعتماد الدورة'])
+            ->callAction('approve')
             ->assertHasNoActionErrors();
 
         $this->assertSame(0, RosterVersion::query()->where('status', RosterVersion::STATUS_DRAFT)->count());
@@ -350,7 +329,7 @@ class GroupRotationTest extends TestCase
     {
         $date = $this->start()->addDays($offset);
 
-        return app(RosterGrid::class)->day($viewed->latestVersion(), $date, app(RosterSelection::class)->alongside($viewed, $date, $date));
+        return app(DailySheet::class)->days(app(RosterSelection::class)->alongside($viewed, $date, $date))[0];
     }
 
     /**
@@ -359,7 +338,7 @@ class GroupRotationTest extends TestCase
      */
     private function away(array $day): array
     {
-        return collect($day['away'])
+        return collect($day['off'])
             ->mapWithKeys(fn (array $column): array => [$column['label'] => array_column($column['people'], 'name')])
             ->all();
     }
@@ -409,7 +388,6 @@ class GroupRotationTest extends TestCase
         return Livewire::actingAs($this->admin)
             ->test(ManageRosters::class)
             ->callAction('generate', [
-                'work_group_id' => 'all',
                 'period_start' => self::START,
                 'period_end' => $this->date(4),
                 ...$data,
@@ -445,7 +423,7 @@ class GroupRotationTest extends TestCase
 
         $this->assertSame(RosterEntry::STATUS_LEAVE, $this->entry($roster, 'موظف أ')->status);
         $this->assertSame(RosterEntry::STATUS_SCHEDULED, $this->entry($roster, 'موظف أ', 1)->status);
-        $this->assertSame(['موظف أ'], $this->away($this->day($roster))['إجازة']);
+        $this->assertSame(['موظف أ'], array_column($this->day($roster)['shifts'][0]['away'], 'name'));
     }
 
     public function test_a_picked_person_is_moved_to_a_shift_nobody_is_on_and_back_with_undo(): void
@@ -454,9 +432,9 @@ class GroupRotationTest extends TestCase
         $entry = $this->entry($roster, 'موظف أ');
 
         $page = $this->rosterPage($roster)
-            ->assertDontSeeHtml('wire:click="moveHere')
+            ->assertDontSeeHtml('moveHere')
             ->call('clickCell', $entry->getKey())
-            ->assertSeeHtml('wire:click="moveHere')
+            ->assertSee('نقل إلى هنا')
             ->call('moveHere', self::START, $this->shift('first_night')->getKey())
             ->assertSee('تم النقل');
 
@@ -572,7 +550,7 @@ class GroupRotationTest extends TestCase
 
         Livewire::actingAs($this->admin)
             ->test(DailySheetPage::class)
-            ->set('data', ['date' => $this->date(3)])
+            ->set('dayDate', $this->date(3))
             ->callAction('edit')
             ->call('clickCell', $this->entry($roster, 'موظف أ', 3)->getKey())
             ->call('moveHere', $this->date(3), null, 'إجازة')
@@ -591,7 +569,7 @@ class GroupRotationTest extends TestCase
         $sheet = app(DailySheet::class)->build($this->start());
 
         $this->assertSame(['راحة' => ['موظف ج'], 'إجازة' => ['موظف ب']], $this->away($sheet));
-        $this->assertStringContainsString('موظف ج', view('reports.daily-sheet-body', ['sheet' => $sheet])->render());
+        $this->assertStringContainsString('موظف ج', view('reports.daily-sheet-body', ['sheet' => $sheet, 'withOff' => true])->render());
     }
 
     public function test_creating_for_all_groups_places_them_on_the_cycle_without_any_pattern(): void
@@ -601,7 +579,7 @@ class GroupRotationTest extends TestCase
         $this->createForAll();
 
         $day = $this->day(Roster::query()->orderBy('id')->firstOrFail());
-        $this->assertSame(['أ', 'ب', 'ج'], $day['groups']);
+        $this->assertSame(['أ', 'ب', 'ج'], array_column($day['shifts'], 'groups'));
         $this->assertSame(['راحة' => ['موظف د'], 'إجازة' => ['موظف هـ']], $this->away($day));
     }
 
@@ -613,7 +591,7 @@ class GroupRotationTest extends TestCase
         $this->createForAll(['places' => $this->places($groups, [1, 2, 4, 3, 5])]);
 
         $day = $this->day(Roster::query()->orderBy('id')->firstOrFail());
-        $this->assertSame(['أ', 'ب', 'د'], $day['groups']);
+        $this->assertSame(['أ', 'ب', 'د'], array_column($day['shifts'], 'groups'));
         $this->assertSame(['راحة' => ['موظف ج'], 'إجازة' => ['موظف هـ']], $this->away($day));
     }
 
@@ -734,51 +712,14 @@ class GroupRotationTest extends TestCase
         $this->assertSame(0, Roster::query()->count());
     }
 
-    public function test_a_new_version_of_an_approved_roster_is_started_for_every_group(): void
-    {
-        $rosters = $this->allRosters();
-        $page = $this->rosterPage($rosters[0])->callAction('approve', ['reason' => 'اعتماد']);
-
-        $page->callAction('newVersion', ['reason' => 'تعديل']);
-
-        $this->assertSame(5, RosterVersion::query()->where('status', RosterVersion::STATUS_DRAFT)->where('version_no', 2)->count());
-    }
-
     public function test_the_export_has_every_group(): void
     {
         $rosters = $this->allRosters();
-        $versions = app(RosterSelection::class)->alongside($rosters[0], $this->start(), $this->start()->addDays(4));
 
-        $rows = (new RosterExport($rosters[0]->latestVersion(), app(RosterGrid::class), $versions))->array();
+        $rows = (new RosterExport(app(RosterGrid::class)->build(app(RosterSelection::class)->period($rosters[0]))))->array();
 
         $this->assertSame('المجموعة', $rows[0][0]);
         $this->assertSame(['أ', 'ب', 'ج', 'د', 'هـ'], array_column(array_slice($rows, 1), 0));
-        $this->assertStringStartsWith('%PDF', app(RosterReportPdf::class)->render($rosters[0]->latestVersion(), $versions));
-    }
-
-    public function test_the_overtime_figure_counts_days_not_hours(): void
-    {
-        CarbonImmutable::setTestNow('2027-01-20 10:00');
-        $group = WorkGroup::factory()->create();
-        $employee = Employee::factory()->day()->create(['status' => EmployeeStatus::Active]);
-
-        foreach (['2027-01-05', '2027-01-05', '2027-01-12'] as $date) {
-            CoverAssignment::query()->create([
-                'employee_id' => $employee->getKey(),
-                'work_group_id' => $group->getKey(),
-                'shift_type_id' => $this->shift('day')->getKey(),
-                'work_date' => $date,
-                'hours' => 8,
-                'reason' => 'تغطية',
-                'status' => CoverAssignment::STATUS_APPROVED,
-            ]);
-        }
-
-        Livewire::actingAs($this->admin)
-            ->test(WorkforceOverview::class)
-            ->assertSeeInOrder(['أيام العمل الإضافي هذا الشهر', '2'])
-            ->assertDontSee('ساعات العمل الإضافي');
-
-        CarbonImmutable::setTestNow();
+        $this->assertStringStartsWith('%PDF', app(RosterReportPdf::class)->render($rosters[0]));
     }
 }

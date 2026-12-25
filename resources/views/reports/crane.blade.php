@@ -66,7 +66,7 @@
             <td class="value">
                 @php
                     $cycle = array_filter([
-                        $crane->service_interval_days ? 'كل '.$crane->service_interval_days.' يوم' : null,
+                        $crane->service_interval_days ? 'كل '.\App\Services\ArabicCount::days($crane->service_interval_days, afterPreposition: true) : null,
                         $crane->service_interval_km ? 'كل '.number_format($crane->service_interval_km).' كم' : null,
                     ]);
                 @endphp
@@ -87,9 +87,9 @@
             <td class="value {{ $schedule['date_state'] }}">{{ $stateLabel($schedule['date_state']) }}</td>
             <th class="label">الموعد</th>
             <td class="value">
-                {{ $schedule['next_date'] ?? '—' }}
+                {{ $schedule['next_date'] === null ? '—' : \Carbon\CarbonImmutable::parse($schedule['next_date'])->format('j/n/Y') }}
                 @if ($schedule['days_left'] !== null)
-                    ({{ $schedule['days_left'] < 0 ? 'متأخرة '.abs($schedule['days_left']).' يوم' : 'باقي '.$schedule['days_left'].' يوم' }})
+                    ({{ $schedule['days_left'] === 0 ? 'اليوم' : ($schedule['days_left'] < 0 ? 'متأخرة ' : 'بعد ').\App\Services\ArabicCount::days(abs($schedule['days_left']), afterPreposition: true) }})
                 @endif
             </td>
         </tr>
@@ -128,7 +128,7 @@
                 @foreach ($crane->maintenanceRecords as $record)
                     <tr>
                         <td>{{ $record->type->getLabel() }}</td>
-                        <td>{{ $record->performed_on->format('Y-m-d') }}</td>
+                        <td>{{ $record->performed_on->format('j/n/Y') }}</td>
                         <td>{{ $record->technician_name ?: '—' }}</td>
                         <td>{{ $record->km !== null ? number_format($record->km) : '—' }}</td>
                         <td>{{ $record->description }}</td>
@@ -158,7 +158,7 @@
                         <td><strong>{{ $fault->title }}</strong></td>
                         <td>{{ $fault->severity->getLabel() }}</td>
                         <td class="{{ $fault->status === App\Enums\FaultStatus::Resolved ? 'resolved' : 'open' }}">{{ $fault->status->getLabel() }}</td>
-                        <td>{{ $fault->reported_at->format('Y-m-d H:i') }}</td>
+                        <td>{{ $fault->reported_at->format('j/n/Y H:i') }}</td>
                         <td>{{ $fault->reporter?->name ?? '—' }} / {{ $fault->assignee?->name ?? '—' }}</td>
                     </tr>
                     @if ($fault->description)
@@ -169,12 +169,12 @@
                     <tr>
                         <td colspan="5" class="description">
                             @if ($fault->resolved_at)
-                                <strong>أُغلق بتاريخ:</strong> {{ $fault->resolved_at->format('Y-m-d H:i') }}
+                                <strong>أُغلق بتاريخ:</strong> {{ $fault->resolved_at->format('j/n/Y H:i') }}
                                 @if ($fault->repair_note)
                                     — <strong>الإصلاح:</strong> {{ $fault->repair_note }}
                                 @endif
                                 @if ($fault->maintenanceRecord)
-                                    — <strong>الإصلاح:</strong> {{ $fault->maintenanceRecord->type->getLabel() }} بتاريخ {{ $fault->maintenanceRecord->performed_on->format('Y-m-d') }}: {{ $fault->maintenanceRecord->description }}
+                                    — <strong>الإصلاح:</strong> {{ $fault->maintenanceRecord->type->getLabel() }} بتاريخ {{ $fault->maintenanceRecord->performed_on->format('j/n/Y') }}: {{ $fault->maintenanceRecord->description }}
                                 @endif
                             @else
                                 <strong>لم يُغلق بعد.</strong>

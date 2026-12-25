@@ -70,9 +70,15 @@ class PatternAssignments
         });
     }
 
-    public function assignGroup(WorkGroup $group, PatternVersion $version, CarbonImmutable $anchor, CarbonImmutable $startsOn, ?User $by = null, ?string $reason = null): GroupPattern
+    /**
+     * Puts a group on a pattern from a date. A date that has passed is refused, unless $forBegunPeriod says it is the
+     * first day without an approved roster in a roster period that has begun.
+     */
+    public function assignGroup(WorkGroup $group, PatternVersion $version, CarbonImmutable $anchor, CarbonImmutable $startsOn, ?User $by = null, ?string $reason = null, bool $forBegunPeriod = false): GroupPattern
     {
-        $this->refusePast($startsOn);
+        if (! $forBegunPeriod) {
+            $this->refusePast($startsOn);
+        }
 
         return DB::transaction(function () use ($group, $version, $anchor, $startsOn, $by, $reason): GroupPattern {
             // A group has one assignment per start date, so assigning again from the same date corrects it.

@@ -6,12 +6,15 @@ use App\Models\Employee;
 use App\Models\EmployeePatternOverride;
 use App\Models\GroupPattern;
 use App\Models\GroupTransfer;
+use App\Models\LeaveRequest;
 use App\Models\Roster;
 use App\Models\RosterEntry;
+use App\Models\RosterVersion;
 use App\Models\User;
 use App\Models\WorkGroup;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -26,6 +29,7 @@ class GroupTransfers
         private GroupMembership $membership,
         private RestRuleEngine $rules,
         private RosterVersioner $versioner,
+        private RosterGenerator $generator,
         private AuditLogger $audit,
     ) {}
 
@@ -33,36 +37,39 @@ class GroupTransfers
      * @return array{
      *     from: ?string, to: string, effective_on: string,
      *     last_worked: ?string, next_in_old_group: ?string, first_in_new_group: ?string,
-     *     rest_hours: ?float, findings: list<array<string, mixed>>, conflicts: int, new_pattern: ?string
+     *     rest_hours: ?float, findings: list<array<string, mixed>>, conflicts: int, new_pattern: ?string,
+     *     leaves: list<string>
      * }
      */
-    public function preview(Employee $employee, WorkGroup $target, CarbonImmutable $effectiveOn): array
+    public function preview(Employee $employee, WorkGroup $target, CarbonImmutable $effectiveOn, bool $keepPersonalPattern = false): array
     {
         $from = $employee->groupOn($effectiveOn->subDay());
 
-        $lastWorked = $this->workingEntries($employee, $from?->getKey(), before: $effectiveOn)->last();
-        $nextOld = $this->workingEntries($employee, $from?->getKey(), from: $effectiveOn)->first();
-        $firstNew = $this->workingEntries($employee, $target->getKey(), from: $effectiveOn)->first();
+        $lastWorked = $this->workingEntries($employee)
+            ->whereDate('work_date', '<', $effectiveOn->toDateString())
+            ->orderByDesc('starts_at')
+            ->first();
+        $nextOld = $from === null ? null : $this->workingEntries($employee)
+            ->whereHas('version.roster', fn ($rosters) => $rosters->where('work_group_id', $from->getKey()))
+            ->whereDate('work_date', '>=', $effectiveOn->toDateString())
+            ->orderBy('starts_at')
+            ->first();
+        $firstNew = $this->generator->firstShiftIn($target, $employee, $effectiveOn, $keepPersonalPattern);
 
-        $shifts = collect([$lastWorked, $firstNew])
-            ->filter()
-            ->map(fn (RosterEntry $entry): array => [
-                'start' => $entry->starts_at,
-                'end' => $entry->ends_at,
-                'code' => $entry->shiftType->code,
-                'label' => $entry->shiftType->name,
-                'date' => $entry->work_date->toDateString(),
-            ])
-            ->values()
-            ->all();
+        $lastShift = $lastWorked === null ? null : [
+            'start' => $lastWorked->starts_at,
+            'end' => $lastWorked->ends_at,
+            'code' => $lastWorked->shiftType->code,
+            'label' => $lastWorked->shiftType->name,
+            'date' => $lastWorked->work_date->toDateString(),
+        ];
 
         $conflicts = RosterEntry::query()
             ->where('employee_id', $employee->getKey())
             ->whereDate('work_date', '>=', $effectiveOn->toDateString())
+            ->whereIn('roster_version_id', RosterVersion::publishedIds())
             ->working()
-            ->whereHas('version', fn ($versions) => $versions
-                ->where('status', 'approved')
-                ->whereHas('roster', fn ($rosters) => $rosters->where('work_group_id', $target->getKey())))
+            ->whereHas('version.roster', fn ($rosters) => $rosters->where('work_group_id', $target->getKey()))
             ->count();
 
         $pattern = GroupPattern::query()
@@ -78,13 +85,22 @@ class GroupTransfers
             'effective_on' => $effectiveOn->toDateString(),
             'last_worked' => $lastWorked?->starts_at?->format('Y-m-d H:i'),
             'next_in_old_group' => $nextOld?->starts_at?->format('Y-m-d H:i'),
-            'first_in_new_group' => $firstNew?->starts_at?->format('Y-m-d H:i'),
-            'rest_hours' => $lastWorked !== null && $firstNew !== null
-                ? round($lastWorked->ends_at->diffInMinutes($firstNew->starts_at, false) / 60, 1)
+            'first_in_new_group' => $firstNew === null ? null : $firstNew['start']->format('Y-m-d H:i'),
+            'rest_hours' => $lastShift !== null && $firstNew !== null
+                ? round($lastShift['end']->diffInMinutes($firstNew['start'], false) / 60, 1)
                 : null,
-            'findings' => $this->rules->check($shifts),
+            'findings' => $this->rules->check(array_values(array_filter([$lastShift, $firstNew]))),
             'conflicts' => $conflicts,
             'new_pattern' => $pattern?->version?->pattern?->name,
+            'leaves' => LeaveRequest::query()
+                ->where('employee_id', $employee->getKey())
+                ->where('status', LeaveRequest::STATUS_APPROVED)
+                ->whereDate('ends_on', '>=', $effectiveOn->toDateString())
+                ->with('leaveType')
+                ->orderBy('starts_on')
+                ->get()
+                ->map(fn (LeaveRequest $leave): string => $leave->leaveType->label().' من '.$leave->starts_on->format('j/n/Y').' إلى '.$leave->ends_on->format('j/n/Y'))
+                ->all(),
         ];
     }
 
@@ -107,7 +123,7 @@ class GroupTransfers
             throw ValidationException::withMessages(['reason' => 'اكتب سبب النقل.']);
         }
 
-        $preview = $this->preview($employee, $target, $effectiveOn);
+        $preview = $this->preview($employee, $target, $effectiveOn, $keepPersonalPattern);
 
         $blocks = collect($preview['findings'])->where('severity', RestRuleEngine::SEVERITY_BLOCK)->pluck('message')->all();
 
@@ -122,7 +138,7 @@ class GroupTransfers
 
             if ($from !== null) {
                 $this->closeGroupAssignment($employee, $effectiveOn);
-                $this->removeFutureEntries($employee, $from, $effectiveOn, $by, $reason);
+                $this->removeFutureEntries($employee, $from, $effectiveOn, $by);
             }
 
             $this->membership->assign($employee, $target, $effectiveOn, $reason, $by);
@@ -130,6 +146,8 @@ class GroupTransfers
             if (! $keepPersonalPattern) {
                 $this->closeOverride($employee, $effectiveOn);
             }
+
+            $this->addFutureEntries($employee, $target, $effectiveOn, $by);
 
             $transfer = GroupTransfer::query()->create([
                 'employee_id' => $employee->getKey(),
@@ -158,24 +176,14 @@ class GroupTransfers
         });
     }
 
-    /**
-     * @return Collection<int, RosterEntry>
-     */
-    private function workingEntries(Employee $employee, ?int $groupId, ?CarbonInterface $from = null, ?CarbonInterface $before = null): Collection
+    /** @return Builder<RosterEntry> The employee's shifts on the rosters in use, in any group. */
+    private function workingEntries(Employee $employee): Builder
     {
-        if ($groupId === null) {
-            return new Collection;
-        }
-
         return RosterEntry::query()
+            ->whereIn('roster_version_id', RosterVersion::currentIds())
             ->where('employee_id', $employee->getKey())
             ->working()
-            ->whereHas('version.roster', fn ($rosters) => $rosters->where('work_group_id', $groupId))
-            ->when($from !== null, fn ($query) => $query->whereDate('work_date', '>=', $from->toDateString()))
-            ->when($before !== null, fn ($query) => $query->whereDate('work_date', '<', $before->toDateString()))
-            ->with('shiftType')
-            ->orderBy('starts_at')
-            ->get();
+            ->with('shiftType');
     }
 
     private function closeGroupAssignment(Employee $employee, CarbonInterface $effectiveOn): void
@@ -199,32 +207,50 @@ class GroupTransfers
             ->update(['ends_on' => $effectiveOn->copy()->subDay()->toDateString()]);
     }
 
-    /**
-     * Future entries in the old group go away. An approved roster gets a new draft first.
-     */
-    private function removeFutureEntries(Employee $employee, WorkGroup $from, CarbonInterface $effectiveOn, User $by, string $reason): void
+    /** Future entries in the old group go away. A cover already agreed there stays. */
+    private function removeFutureEntries(Employee $employee, WorkGroup $from, CarbonInterface $effectiveOn, User $by): void
     {
-        $rosters = Roster::query()
-            ->where('work_group_id', $from->getKey())
-            ->whereDate('period_end', '>=', $effectiveOn->toDateString())
-            ->get();
+        $entries = fn (RosterVersion $version): Builder => RosterEntry::query()
+            ->where('roster_version_id', $version->getKey())
+            ->where('employee_id', $employee->getKey())
+            ->where('status', '!=', RosterEntry::STATUS_COVER)
+            ->whereDate('work_date', '>=', $effectiveOn->toDateString());
 
-        foreach ($rosters as $roster) {
-            $latest = $roster->latestVersion();
-
-            if ($latest === null) {
-                continue;
-            }
-
-            $version = $latest->isApproved()
-                ? $this->versioner->newDraft($roster, $by, $reason)
-                : $latest;
-
-            RosterEntry::query()
-                ->where('roster_version_id', $version->getKey())
-                ->where('employee_id', $employee->getKey())
-                ->whereDate('work_date', '>=', $effectiveOn->toDateString())
-                ->delete();
+        foreach ($this->rostersFrom($from, $effectiveOn) as $roster) {
+            $this->versioner->amend(
+                $roster,
+                $by,
+                "نقل {$employee->full_name} من {$from->name}",
+                affects: fn (RosterVersion $version): bool => $entries($version)->exists(),
+                change: fn (RosterVersion $version): int => $entries($version)->delete(),
+            );
         }
+    }
+
+    /** Puts the employee on the new group's rosters, with the days its pattern gives them. */
+    private function addFutureEntries(Employee $employee, WorkGroup $target, CarbonInterface $effectiveOn, User $by): void
+    {
+        if (! GroupPattern::query()->where('work_group_id', $target->getKey())->exists()) {
+            return;
+        }
+
+        foreach ($this->rostersFrom($target, $effectiveOn) as $roster) {
+            $this->versioner->amend(
+                $roster,
+                $by,
+                "نقل {$employee->full_name} إلى {$target->name}",
+                affects: fn (RosterVersion $version): bool => $this->generator->lacks($version, $employee),
+                change: fn (RosterVersion $version): int => $this->generator->addMissing($version, $employee),
+            );
+        }
+    }
+
+    /** @return Collection<int, Roster> */
+    private function rostersFrom(WorkGroup $group, CarbonInterface $day): Collection
+    {
+        return Roster::query()
+            ->where('work_group_id', $group->getKey())
+            ->whereDate('period_end', '>=', $day->toDateString())
+            ->get();
     }
 }

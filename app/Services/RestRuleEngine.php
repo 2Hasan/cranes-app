@@ -50,7 +50,7 @@ class RestRuleEngine
                         'type' => 'rest',
                         'severity' => self::SEVERITY_BLOCK,
                         'date' => $shiftDate,
-                        'message' => "الراحة بين الشفتين {$gapHours} ساعة، والحد الأدنى {$minRestHours} ساعة.",
+                        'message' => 'الراحة بين النوبتين '.ArabicCount::hours($gapHours).'، والحد الأدنى '.ArabicCount::hours($minRestHours).'.',
                     ];
                 }
 

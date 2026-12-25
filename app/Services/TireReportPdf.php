@@ -40,7 +40,7 @@ class TireReportPdf
             'returns' => $returns,
             'damages' => TireDamage::query()->with(['site', 'owner'])->orderByDesc('recorded_on')->get(),
             'ownerReturns' => TireOwnerReturn::query()->with(['site', 'owner'])->orderByDesc('returned_at')->get(),
-            'generatedAt' => now()->format('Y-m-d H:i'),
+            'generatedAt' => now()->format('j/n/Y H:i'),
         ])->render();
 
         $tempDirectory = storage_path('app/mpdf');

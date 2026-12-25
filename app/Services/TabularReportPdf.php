@@ -22,7 +22,7 @@ class TabularReportPdf
             'period' => $period,
             'headings' => $headings,
             'rows' => $rows,
-            'generatedAt' => now()->format('Y-m-d H:i'),
+            'generatedAt' => now()->format('j/n/Y H:i'),
         ])->render();
 
         $tempDirectory = storage_path('app/mpdf');
@@ -43,6 +43,12 @@ class TabularReportPdf
             'tempDir' => $tempDirectory,
         ]);
 
+        // A plain HTML footer avoids mPDF's default bordered footer table.
+        $mpdf->SetHTMLFooter(
+            '<div style="text-align: center; font-size: 8pt; color: #566774;">'
+            .e($title).'   —   صفحة {PAGENO} من {nbpg}'
+            .'</div>'
+        );
         $mpdf->WriteHTML($html);
 
         return $mpdf->Output('', Destination::STRING_RETURN);

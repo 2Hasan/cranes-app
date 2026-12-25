@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\EmployeeStatus;
+use App\Enums\WorkType;
 use App\Exports\EmployeeReportExport;
 use App\Exports\HrReportExport;
 use App\Filament\Pages\DailySheetPage;
@@ -57,8 +58,8 @@ class WorkforceReportsTest extends TestCase
         app(RosterGenerator::class)->generate($group, CarbonImmutable::parse(self::START), CarbonImmutable::parse(self::START), $user);
 
         $empty = app(DailySheet::class)->build(CarbonImmutable::parse(self::START));
-        $this->assertCount(SheetLayout::MIN_LINES, $empty['grid']);
-        $this->assertNull($empty['grid'][0][0]);
+        $this->assertCount(SheetLayout::MIN_LINES, $empty['lines']);
+        $this->assertNull($empty['lines'][0][0]);
 
         app(RosterApprover::class)->approve(RosterVersion::query()->firstOrFail(), $user);
 
@@ -66,13 +67,13 @@ class WorkforceReportsTest extends TestCase
 
         $dayShift = collect($sheet['shifts'])->firstWhere('name', 'نهار');
         $this->assertSame('سعد النهاري', $dayShift['people'][0]['name']);
-        $this->assertSame('—', $dayShift['people'][0]['call_sign']);
-        $this->assertSame('المجموعة أ', $dayShift['group']);
+        $this->assertSame('—', $dayShift['people'][0]['code']);
+        $this->assertSame('أ', $dayShift['groups']);
         $this->assertSame(self::START, $sheet['date']);
 
         $html = view('reports.daily-sheet-body', ['sheet' => $sheet])->render();
-        $this->assertCount(SheetLayout::MIN_LINES, $sheet['grid']);
-        $this->assertSame('سعد النهاري', $sheet['grid'][0][0]['name']);
+        $this->assertCount(SheetLayout::MIN_LINES, $sheet['lines']);
+        $this->assertSame('سعد النهاري', $sheet['lines'][0][0]['name']);
         $this->assertStringContainsString('<th class="group">أ</th>', $html);
         $this->assertStringContainsString('سعد النهاري', $html);
     }
@@ -80,7 +81,7 @@ class WorkforceReportsTest extends TestCase
     public function test_an_approved_leave_is_listed_under_the_shifts(): void
     {
         $user = User::factory()->create(['is_active' => true]);
-        $employee = Employee::factory()->create(['full_name' => 'فهد القحطاني', 'status' => EmployeeStatus::Active]);
+        $employee = Employee::factory()->create(['full_name' => 'فهد القحطاني', 'status' => EmployeeStatus::Active, 'work_type' => WorkType::Shift]);
         $annual = LeaveType::query()->where('code', 'annual')->firstOrFail();
 
         $leave = app(LeaveRequests::class)->submit($employee, $annual, CarbonImmutable::parse(self::START), CarbonImmutable::parse(self::START), null, $user, []);
@@ -88,12 +89,11 @@ class WorkforceReportsTest extends TestCase
 
         $sheet = app(DailySheet::class)->build(CarbonImmutable::parse(self::START));
 
-        $onLeave = collect($sheet['away'])->firstWhere('label', 'إجازة')['people'];
+        $onLeave = array_merge(...array_column($sheet['shifts'], 'away'));
 
-        $this->assertNull($sheet['grid'][0][0]);
+        $this->assertSame([], array_merge(...array_column($sheet['shifts'], 'people')));
         $this->assertSame(['فهد القحطاني'], array_column($onLeave, 'name'));
-        $this->assertTrue($onLeave[0]['leave']);
-        $this->assertSame('معتمدة', $onLeave[0]['code']);
+        $this->assertSame('إجازة سنوية', $onLeave[0]['code']);
     }
 
     public function test_an_archived_employee_still_shows_on_an_approved_day_sheet(): void
@@ -116,7 +116,7 @@ class WorkforceReportsTest extends TestCase
 
         $sheet = app(DailySheet::class)->build(CarbonImmutable::parse(self::START));
 
-        $this->assertSame('ش 7', collect($sheet['shifts'])->firstWhere('name', 'نهار')['people'][0]['call_sign']);
+        $this->assertSame('ش 7', collect($sheet['shifts'])->firstWhere('name', 'نهار')['people'][0]['code']);
     }
 
     /** One employee on the day shift for the start day, in a roster that is approved unless told not to be. */
@@ -157,8 +157,8 @@ class WorkforceReportsTest extends TestCase
         $this->assertCount(7, $week);
         $this->assertSame(self::START, $week[0]['date']);
         $this->assertSame('2027-01-10', $week[6]['date']);
-        $this->assertSame('سعد النهاري', $week[0]['grid'][0][0]['name']);
-        $this->assertNull($week[1]['grid'][0][0]);
+        $this->assertSame('سعد النهاري', $week[0]['lines'][0][0]['name']);
+        $this->assertNull($week[1]['lines'][0][0] ?? null);
     }
 
     public function test_a_draft_roster_is_not_shared_on_the_week_sheet(): void
@@ -167,7 +167,7 @@ class WorkforceReportsTest extends TestCase
 
         $week = app(DailySheet::class)->week(CarbonImmutable::parse(self::START));
 
-        $this->assertNull($week[0]['grid'][0][0]);
+        $this->assertNull($week[0]['lines'][0][0] ?? null);
     }
 
     public function test_the_shared_sheet_week_mode_shows_every_day_of_the_approved_week(): void
@@ -178,7 +178,7 @@ class WorkforceReportsTest extends TestCase
 
         Livewire::actingAs($admin)
             ->test(DailySheetPage::class)
-            ->set('data', ['date' => self::START])
+            ->set('dayDate', self::START)
             ->set('mode', 'week')
             ->assertSee('سعد النهاري')
             ->assertSee('10/1/2027');
@@ -191,11 +191,9 @@ class WorkforceReportsTest extends TestCase
 
         $component = Livewire::actingAs($admin)
             ->test(DailySheetPage::class)
-            ->set('data', ['date' => self::START]);
+            ->set('dayDate', self::START);
 
-        $component->call('moveWeek', 7);
-
-        $this->assertSame('2027-01-11', $component->get('data')['date']);
+        $component->call('moveDays', 7)->assertSet('dayDate', '2027-01-11');
     }
 
     public function test_the_week_sheet_pdf_is_produced(): void
@@ -269,17 +267,6 @@ class WorkforceReportsTest extends TestCase
 
         $this->assertContains('النداء اللاسلكي', $header);
         $this->assertContains('أيام الإجازة', $header);
-    }
-
-    public function test_the_roster_grid_lists_each_employee_with_a_cell_per_day(): void
-    {
-        $html = view('filament.rosters.grid', [
-            'dates' => ['2027-01-04', '2027-01-05'],
-            'rows' => [['name' => 'سعد النهاري', 'number' => '1001', 'cells' => ['نهار', 'راحة']]],
-        ])->render();
-
-        $this->assertStringContainsString('سعد النهاري', $html);
-        $this->assertStringContainsString('راحة', $html);
     }
 
     public function test_the_hr_report_pdf_is_produced_and_the_export_action_is_reachable(): void

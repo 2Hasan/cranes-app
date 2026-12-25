@@ -24,6 +24,17 @@ class ShiftType extends Model
         ];
     }
 
+    /** The shift in one or two characters, for a whole month on one page. */
+    public function shortLabel(): string
+    {
+        return match ($this->code) {
+            'day' => 'ن',
+            'first_night' => 'ل1',
+            'last_night' => 'ل2',
+            default => mb_substr($this->name, 0, 3),
+        };
+    }
+
     /**
      * Length of the shift in minutes. A shift that ends at or before its start time crosses midnight.
      */

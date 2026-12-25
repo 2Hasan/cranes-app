@@ -20,6 +20,7 @@ use App\Services\RosterEditor;
 use App\Services\RosterGenerator;
 use App\Services\RosterGrid;
 use App\Services\RosterReportPdf;
+use App\Services\RosterSelection;
 use App\Services\RosterVersioner;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -181,7 +182,7 @@ class RosterApprovalAndTransferTest extends TestCase
         $this->assertSame(0, RosterEntry::query()->where('roster_version_id', $version->getKey())->where('employee_id', $this->employee->getKey())->whereDate('work_date', '>=', '2027-01-06')->count());
     }
 
-    public function test_a_transfer_of_an_employee_on_an_approved_roster_creates_a_new_draft_for_the_old_group(): void
+    public function test_a_transfer_of_an_employee_on_an_approved_roster_changes_the_published_roster_of_the_old_group(): void
     {
         $roster = $this->draft();
         $approved = $roster->latestVersion();
@@ -199,7 +200,7 @@ class RosterApprovalAndTransferTest extends TestCase
         $latest = $roster->fresh()->latestVersion();
 
         $this->assertSame(2, $latest->version_no);
-        $this->assertFalse($latest->isApproved());
+        $this->assertTrue($latest->isApproved());
         $this->assertSame(4, $approved->fresh()->entries()->count());
         $this->assertSame(2, $latest->entries()->where('employee_id', $this->employee->getKey())->count());
     }
@@ -221,23 +222,17 @@ class RosterApprovalAndTransferTest extends TestCase
     public function test_the_pdf_and_the_grid_export_show_every_employee_and_day(): void
     {
         $roster = $this->draft(3);
-        $version = $roster->latestVersion();
-
-        $grid = app(RosterGrid::class)->build($version);
+        $grid = app(RosterGrid::class)->build(app(RosterSelection::class)->period($roster));
 
         $this->assertCount(3, $grid['dates']);
-        $this->assertCount(1, $grid['rows']);
-        $this->assertSame('المجموعة أ', $version->roster->group->name);
+        $this->assertSame(['المجموعة أ'], array_column($grid['groups'], 'name'));
+        $this->assertCount(1, $grid['groups'][0]['rows']);
 
-        $export = new RosterExport($version, app(RosterGrid::class));
-        $rows = $export->array();
+        $rows = (new RosterExport($grid))->array();
 
         $this->assertCount(2, $rows);
-        $this->assertSame('الموظف', $rows[0][0]);
-
-        $pdf = app(RosterReportPdf::class)->render($version);
-
-        $this->assertStringStartsWith('%PDF', $pdf);
+        $this->assertSame('الموظف', $rows[0][1]);
+        $this->assertStringStartsWith('%PDF', app(RosterReportPdf::class)->render($roster));
     }
 
     public function test_the_smart_transfer_page_opens_for_an_admin(): void

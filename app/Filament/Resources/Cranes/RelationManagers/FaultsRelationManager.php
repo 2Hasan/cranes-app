@@ -69,7 +69,7 @@ class FaultsRelationManager extends RelationManager
                             ->wrap(),
                         TextColumn::make('reported_at')
                             ->label('تاريخ البلاغ')
-                            ->dateTime('Y-m-d H:i')
+                            ->dateTime('j/n/Y H:i')
                             ->size('sm')
                             ->color('gray')
                             ->sortable(),
@@ -118,6 +118,7 @@ class FaultsRelationManager extends RelationManager
                     ->action(fn (Fault $record): bool => $record->update(['status' => FaultStatus::InProgress])),
                 Action::make('closeFault')
                     ->label('إغلاق العطل')
+                    ->modalSubmitActionLabel('إغلاق العطل')
                     ->color('success')
                     ->visible(fn (Fault $record): bool => $record->status !== FaultStatus::Resolved
                         && (auth()->user()?->can('fault.resolve') ?? false))
@@ -134,7 +135,7 @@ class FaultsRelationManager extends RelationManager
                                 ->limit(50)
                                 ->get()
                                 ->mapWithKeys(fn ($record): array => [
-                                    $record->id => $record->performed_on->format('Y-m-d').' — '.$record->type->getLabel(),
+                                    $record->id => $record->performed_on->format('j/n/Y').'، '.$record->type->getLabel(),
                                 ])
                                 ->all())
                             ->searchable(),

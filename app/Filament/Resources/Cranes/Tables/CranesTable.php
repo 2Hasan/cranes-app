@@ -75,17 +75,17 @@ class CranesTable
                 TextColumn::make('open_faults_count')
                     ->label('الأعطال')
                     ->state(fn (Crane $record): int => (int) $record->open_faults_count)
-                    ->formatStateUsing(fn (int $state): string => $state > 0
-                        ? "يوجد {$state} عطل يحتاج تصليح"
-                        : 'لا توجد أعطال مفتوحة')
+                    ->formatStateUsing(fn (int $state): string => match (true) {
+                        $state === 0 => 'لا توجد أعطال مفتوحة',
+                        $state === 1 => 'عطل واحد مفتوح',
+                        $state === 2 => 'عطلان مفتوحان',
+                        default => "{$state} أعطال مفتوحة",
+                    })
                     ->icon(fn (int $state): string => $state > 0
                         ? 'heroicon-o-exclamation-triangle'
                         : 'heroicon-o-check-circle')
                     ->color(fn (int $state): string => $state > 0 ? 'danger' : 'gray')
-                    ->weight('semibold')
-                    // Always a link, so every card renders the same way and the bars below keep their width.
-                    ->url(fn (Crane $record): string => CraneResource::getUrl('view', ['record' => $record]).'?relation='
-                        .array_search(FaultsRelationManager::class, CraneResource::getRelations(), true)),
+                    ->weight('semibold'),
                 Stack::make([
                     TextColumn::make('name')
                         ->label('الاسم')
@@ -150,6 +150,10 @@ class CranesTable
                         return $query->whereIn('id', app(CraneAttention::class)->idsWithOpenFaults(auth()->user()));
                     }),
             ])
+            // The whole card is one link. With open faults it goes straight to them.
+            ->recordUrl(fn (Crane $record): string => CraneResource::getUrl('view', $record->open_faults_count > 0
+                ? ['record' => $record, 'relation' => array_search(FaultsRelationManager::class, CraneResource::getRelations(), true)]
+                : ['record' => $record]))
             ->recordActions([
                 Action::make('recordKm')
                     ->label('تسجيل عداد')

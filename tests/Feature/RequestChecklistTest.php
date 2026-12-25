@@ -172,15 +172,11 @@ class RequestChecklistTest extends TestCase
 
         Livewire::actingAs($this->admin)
             ->test(ViewRoster::class, ['record' => $roster->getKey()])
-            ->mountAction('editCell', ['entry' => $this->entryOf($roster, $employees[0], self::START)->getKey()])
-            ->setActionData([
-                'action' => 'leave',
+            ->callAction('giveLeave', [
                 'leave_type_id' => $extra->getKey(),
                 'leave_from' => self::START,
                 'leave_to' => self::START,
-                'reason' => null,
-            ])
-            ->callMountedAction()
+            ], ['entry' => $this->entryOf($roster, $employees[0], self::START)->getKey()])
             ->assertHasNoActionErrors();
 
         $this->assertSame($before - 1, app(LeaveLedger::class)->balance($employees[0], $extra));
@@ -196,15 +192,12 @@ class RequestChecklistTest extends TestCase
             CarbonImmutable::parse(self::START),
             $this->admin,
         );
+        $member = Employee::factory()->create(['status' => EmployeeStatus::Active, 'work_type' => WorkType::Shift]);
+        app(GroupMembership::class)->assign($member, $group, CarbonImmutable::parse(self::START));
 
         Livewire::actingAs($this->admin)
             ->test(ManageRosters::class)
-            ->callAction('generate', [
-                'work_group_id' => $group->getKey(),
-                'period_start' => self::START,
-                'period_end' => self::START,
-                'fill_missing' => false,
-            ])
+            ->callAction('generate', ['period_start' => self::START, 'period_end' => self::START])
             ->assertHasNoActionErrors();
 
         $this->assertDatabaseHas('rosters', ['work_group_id' => $group->getKey()]);

@@ -54,7 +54,7 @@ class TireIntakeResource extends Resource
                             ->searchable(),
                         TextColumn::make('received_on')
                             ->label('التاريخ')
-                            ->date('Y-m-d')
+                            ->date('j/n/Y')
                             ->size('sm')
                             ->color('gray')
                             ->sortable(),

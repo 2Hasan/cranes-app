@@ -65,7 +65,7 @@ class EmployeeReportPage extends Page
                 ->required(),
             DatePicker::make('from')->label('من')->native(false)->live()->required(),
             DatePicker::make('to')->label('إلى')->native(false)->live()->required(),
-        ])->statePath('data');
+        ])->columns(['default' => 1, 'sm' => 3])->statePath('data');
     }
 
     /** @return array<string, mixed>|null */
@@ -96,6 +96,7 @@ class EmployeeReportPage extends Page
                 }),
             Action::make('excel')
                 ->label('تصدير Excel')
+                ->color('gray')
                 ->icon('heroicon-o-arrow-down-tray')
                 ->visible(fn (): bool => $this->employee() !== null)
                 ->action(fn () => Excel::download(

@@ -28,6 +28,26 @@ class SheetLayoutTest extends TestCase
         $this->assertCount(8, $lines);
     }
 
+    public function test_those_away_come_after_a_blank_line_and_leave_one_under_them(): void
+    {
+        $lines = SheetLayout::sheet([['A', 'B', 'C'], ['D'], []], [['X'], [], []]);
+
+        $this->assertSame([
+            ['A', 'D', null],
+            ['B', null, null],
+            ['C', null, null],
+            [null, null, null],
+            ['X', null, null],
+            [null, null, null],
+        ], $lines);
+    }
+
+    public function test_a_sheet_with_nobody_away_has_only_the_minimum_lines(): void
+    {
+        $this->assertCount(SheetLayout::MIN_LINES, SheetLayout::sheet([['A'], [], []], [[], [], []]));
+        $this->assertCount(8, SheetLayout::sheet([array_fill(0, 8, 'A'), [], []], [[], [], []]));
+    }
+
     public function test_a_call_sign_prints_with_a_space_between_letter_and_number(): void
     {
         $this->assertSame('—', SheetLayout::callSignLabel(null));
