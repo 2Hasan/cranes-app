@@ -1,7 +1,7 @@
-{{-- Someone on the board: the name and the call sign, or the type of leave. It is a button when they can be picked.
-     Needs: $cell, $canEdit and $picked. --}}
-@php($canPick = $canEdit && $cell['entry_id'] !== null)
-@php($isPicked = $canPick && $picked !== null && $picked['id'] === $cell['entry_id'])
+{{-- Someone on the board: the name and the call sign, or the type of leave, with their note for the day under them. It is
+     a button when they can be picked. Needs: $cell, $canEdit, $canNote, $picked and $notePicks. --}}
+@php($canPick = ($canEdit || $canNote) && $cell['entry_id'] !== null)
+@php($isPicked = $canPick && ($canEdit ? $picked !== null && $picked['id'] === $cell['entry_id'] : in_array($cell['entry_id'], $notePicks, true)))
 
 <{{ $canPick ? 'button' : 'div' }} @if ($canPick) type="button" data-entry="{{ $cell['entry_id'] }}" aria-pressed="{{ $isPicked ? 'true' : 'false' }}" @endif
     wire:key="person-{{ $cell['entry_id'] ?? 'leave-'.$cell['employee_id'] }}"
@@ -9,5 +9,8 @@
     <span class="ui-person-name">{{ $cell['name'] }}@if ($cell['cover']) <small>تغطية</small>@endif</span>
     @if ($cell['code'] !== '')
         <span class="ui-person-code">{{ $cell['code'] }}</span>
+    @endif
+    @if ($cell['note'] !== null)
+        <span class="ui-person-note">{{ $cell['note'] }}</span>
     @endif
 </{{ $canPick ? 'button' : 'div' }}>

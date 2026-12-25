@@ -1,22 +1,25 @@
-{{-- Those with no shift that day, one column for each reason, under the sheet when asked for. Needs: $off. --}}
-@php($columnWidth = 100 / max(1, count($off)))
+{{-- Those with no shift that day under the sheet, when asked for: a column for each group under each reason, four to a
+     line. Needs: $off. --}}
+@php($columnWidth = 100 / max(1, min(4, count($off))))
 
-<table class="sheet-table sheet-off">
-    <thead>
-        <tr>
-            @foreach ($off as $column)
-                <th style="width: {{ round($columnWidth * 0.82, 3) }}%">{{ $column['title'] }}</th>
-                <th class="group" style="width: {{ round($columnWidth * 0.18, 3) }}%">{{ $column['groups'] }}</th>
-            @endforeach
-        </tr>
-    </thead>
-    <tbody>
-        @foreach (\App\Services\SheetLayout::lines(array_column($off, 'people'), 1) as $line)
+@foreach (array_chunk($off, 4) as $columns)
+    <table class="sheet-table sheet-off" style="width: {{ round(count($columns) * $columnWidth, 3) }}%">
+        <thead>
             <tr>
-                @foreach ($line as $cell)
-                    <td class="name" colspan="2">{{ $cell['name'] ?? '' }}</td>
+                @foreach ($columns as $column)
+                    <th style="width: {{ round(82 / count($columns), 3) }}%">{{ $column['label'] }}</th>
+                    <th class="group" style="width: {{ round(18 / count($columns), 3) }}%">{{ $column['groups'] }}</th>
                 @endforeach
             </tr>
-        @endforeach
-    </tbody>
-</table>
+        </thead>
+        <tbody>
+            @foreach (\App\Services\SheetLayout::lines(array_column($columns, 'people'), 1) as $line)
+                <tr>
+                    @foreach ($line as $cell)
+                        @include('reports.sheet-name', ['cell' => $cell, 'span' => 2])
+                    @endforeach
+                </tr>
+            @endforeach
+        </tbody>
+    </table>
+@endforeach

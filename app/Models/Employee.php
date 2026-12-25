@@ -82,6 +82,18 @@ class Employee extends Model
         return $this->hasOne(DaySchedule::class);
     }
 
+    /** @return HasMany<LeaveRequest, $this> */
+    public function leaveRequests(): HasMany
+    {
+        return $this->hasMany(LeaveRequest::class)->chaperone('employee');
+    }
+
+    /** @return HasMany<LeaveLedgerEntry, $this> */
+    public function leaveLedger(): HasMany
+    {
+        return $this->hasMany(LeaveLedgerEntry::class);
+    }
+
     /** The group the employee belongs to on the given date, or null when unassigned. */
     public function groupOn(CarbonInterface $date): ?WorkGroup
     {

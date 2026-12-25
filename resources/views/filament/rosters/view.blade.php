@@ -2,6 +2,7 @@
     @php($status = $this->status())
     @php($canEdit = $this->canEditNow())
     @php($picked = $this->picked())
+    @php($canNote = ! $canEdit && $this->canWriteNotes())
 
     <div>
         <div class="ui-stack">

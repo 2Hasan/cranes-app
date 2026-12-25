@@ -92,6 +92,6 @@ class RosterGrid
     /** @return array{label: string, short: string, kind: string} */
     private function state(RosterEntry $entry): array
     {
-        return ['label' => $entry->stateTitle(), 'short' => $entry->stateShort(), 'kind' => $entry->stateKey()];
+        return ['label' => $entry->stateLabel(), 'short' => $entry->stateShort(), 'kind' => $entry->stateKey()];
     }
 }

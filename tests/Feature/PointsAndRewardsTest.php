@@ -48,7 +48,7 @@ class PointsAndRewardsTest extends TestCase
         $this->tireTask->update(['points' => 1]);
     }
 
-    /** Creates a tire return through the real tire stock service, the way the app does. */
+    /** A tire return recorded when the name was typed: no employees are on it, so its recorder counts. */
     private function tireReturn(User $by): TireReturn
     {
         $stock = app(TireStock::class);
@@ -58,9 +58,17 @@ class PointsAndRewardsTest extends TestCase
 
         $stock->addIntake($traffic, $owner, 100, Carbon::parse('2027-01-01'), null, $by);
         $transfer = $stock->transfer($traffic, $fursiya, $owner, 20, 'أحمد', Carbon::parse('2027-01-02 09:00'), null, $by);
-        $stock->recordReturn($transfer, 10, 0, 'سالم', Carbon::parse('2027-01-03 14:00'), $by);
+        $return = TireReturn::query()->create([
+            'tire_transfer_id' => $transfer->getKey(),
+            'returned_quantity' => 10,
+            'damaged_quantity' => 0,
+            'returned_by' => 'سالم',
+            'returned_at' => '2027-01-03 14:00:00',
+            'created_by' => $by->getKey(),
+        ]);
+        app(TireReturnPoints::class)->record($return);
 
-        return TireReturn::query()->latest('id')->firstOrFail();
+        return $return;
     }
 
     public function test_a_tire_return_becomes_a_pending_entry_for_the_linked_employee(): void
@@ -109,6 +117,16 @@ class PointsAndRewardsTest extends TestCase
 
         $this->assertSame(0, app(PointsService::class)->balance($this->employee));
         $this->assertDatabaseHas('points_ledger_entries', ['idempotency_key' => 'reverse:tire_return:'.$return->getKey()]);
+    }
+
+    public function test_deleting_a_return_whose_points_were_refused_takes_nothing(): void
+    {
+        $return = $this->tireReturn($this->recorder);
+        app(PointsService::class)->reject(PointsLedgerEntry::query()->where('source_id', $return->getKey())->firstOrFail(), $this->recorder, 'مكرر');
+
+        $return->delete();
+
+        $this->assertSame(0, app(PointsService::class)->balance($this->employee));
     }
 
     public function test_a_tire_task_worth_zero_records_nothing_until_the_manager_sets_a_value(): void

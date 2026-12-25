@@ -49,7 +49,7 @@ class DailySheetTest extends TestCase
     /** @return array<string, list<string>> The names under each reason for being off. */
     private function off(array $sheet): array
     {
-        return collect($sheet['off'])->mapWithKeys(fn (array $column): array => [$column['title'] => array_column($column['people'], 'name')])->all();
+        return collect($sheet['off'])->mapWithKeys(fn (array $column): array => [$column['label'] => array_column($column['people'], 'name')])->all();
     }
 
     /** The first group with three people on the day shift, whose signs run against the order of their names. */
@@ -76,7 +76,30 @@ class DailySheetTest extends TestCase
         $this->assertSame('الثلاثاء', $sheet['weekday']);
         $this->assertSame('5/1/2027', $sheet['date_label']);
         $this->assertSame(['نهار' => 'أ', 'أول ليل' => 'هـ', 'آخر ليل' => 'د'], array_column($sheet['shifts'], 'groups', 'name'));
-        $this->assertSame(['راحة' => ['موظف ج'], 'إجازة الدورة' => ['موظف ب']], $this->off($sheet));
+        $this->assertSame(['راحة' => ['موظف ج'], 'إجازة' => ['موظف ب']], $this->off($sheet));
+    }
+
+    public function test_each_group_off_has_a_box_of_its_own(): void
+    {
+        $this->fiveGroups();
+        $this->group('و', 2);
+        app(RosterGenerator::class)->generateAll($this->start(), $this->start()->addDays(4), $this->admin);
+
+        $off = app(DailySheet::class)->build($this->start(), editing: true)['off'];
+
+        $this->assertSame(
+            [['راحة', 'ج', ['موظف ج']], ['راحة', 'و', ['موظف و']], ['إجازة', 'ب', ['موظف ب']]],
+            array_map(fn (array $box): array => [$box['label'], $box['groups'], array_column($box['people'], 'name')], $off),
+        );
+    }
+
+    public function test_a_reason_with_nobody_keeps_one_empty_box(): void
+    {
+        $this->generate($this->group('أ'));
+
+        $off = app(DailySheet::class)->build($this->start(), editing: true)['off'];
+
+        $this->assertSame([['راحة', '', []], ['إجازة', '', []]], array_map(fn (array $box): array => array_values($box), $off));
     }
 
     public function test_people_are_listed_in_the_order_of_their_call_signs(): void

@@ -5,6 +5,7 @@ namespace App\Filament\Resources\TireReturns;
 use App\Enums\AdminNavigation;
 use App\Filament\Resources\TireReturns\Pages\ManageTireReturns;
 use App\Filament\Resources\Tires\Pages\ListTireTransfers;
+use App\Models\Employee;
 use App\Models\TireReturn;
 use App\Services\TireStock;
 use BackedEnum;
@@ -88,7 +89,7 @@ class TireReturnResource extends Resource
                     ->label('تعديل')
                     ->icon('heroicon-o-pencil-square')
                     ->modalHeading('تعديل الاسترجاع')
-                    ->schema([
+                    ->schema(fn (TireReturn $record): array => [
                         TextInput::make('returned_quantity')
                             ->label('العدد الصالح الراجع')
                             ->numeric()
@@ -99,10 +100,7 @@ class TireReturnResource extends Resource
                             ->numeric()
                             ->minValue(0)
                             ->required(),
-                        TextInput::make('returned_by')
-                            ->label('من رجعها')
-                            ->maxLength(120)
-                            ->required(),
+                        ListTireTransfers::returnedByField($record),
                         DateTimePicker::make('returned_at')
                             ->label('التاريخ والوقت')
                             ->seconds(false)
@@ -111,7 +109,7 @@ class TireReturnResource extends Resource
                     ->fillForm(fn (TireReturn $record): array => [
                         'returned_quantity' => $record->returned_quantity,
                         'damaged_quantity' => $record->damaged_quantity,
-                        'returned_by' => $record->returned_by,
+                        'employee_ids' => $record->employees->modelKeys(),
                         'returned_at' => $record->returned_at,
                     ])
                     ->action(function (TireReturn $record, array $data): void {
@@ -119,7 +117,7 @@ class TireReturnResource extends Resource
                             $record,
                             (int) $data['returned_quantity'],
                             (int) $data['damaged_quantity'],
-                            $data['returned_by'],
+                            Employee::withTrashed()->findMany($data['employee_ids']),
                             Carbon::parse($data['returned_at']),
                         ));
                     })

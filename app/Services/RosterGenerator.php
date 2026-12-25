@@ -312,15 +312,14 @@ class RosterGenerator
     }
 
     /**
-     * The active groups with members that have no roster among those of the given groups.
+     * The active groups with members that have a day in a period with no roster of theirs, of this period or another.
      *
-     * @param  list<int>  $groupIds
      * @return list<string>
      */
-    public function groupsWithout(array $groupIds): array
+    public function groupsWithout(CarbonImmutable $from, CarbonImmutable $to): array
     {
         return app(GroupRotation::class)->groups()
-            ->reject(fn (WorkGroup $group): bool => in_array($group->getKey(), $groupIds, true))
+            ->filter(fn (WorkGroup $group): bool => $this->gaps($group, $from, $to) !== [])
             ->pluck('name')
             ->values()
             ->all();
@@ -380,6 +379,33 @@ class RosterGenerator
             throw ValidationException::withMessages(['period_end' => 'تاريخ النهاية قبل تاريخ البداية.']);
         }
 
+        $gaps = $this->gaps($group, $from, $to);
+
+        if ($gaps === []) {
+            throw ValidationException::withMessages(['period_start' => 'كل أيام هذه الفترة لها جدول بالفعل.']);
+        }
+
+        return DB::transaction(function () use ($group, $gaps, $by): array {
+            $rosters = [];
+
+            foreach ($gaps as [$gapFrom, $gapTo]) {
+                for ($chunk = $gapFrom; $chunk->lte($gapTo); $chunk = $chunk->addDays(self::MAX_DAYS)) {
+                    $chunkTo = $chunk->addDays(self::MAX_DAYS - 1)->min($gapTo);
+                    $rosters[] = $this->generate($group, $chunk, $chunkTo, $by);
+                }
+            }
+
+            return $rosters;
+        });
+    }
+
+    /**
+     * The runs of days in a period that no roster of the group covers.
+     *
+     * @return list<array{0: CarbonImmutable, 1: CarbonImmutable}>
+     */
+    private function gaps(WorkGroup $group, CarbonImmutable $from, CarbonImmutable $to): array
+    {
         $coveredDays = [];
 
         $existing = Roster::query()
@@ -417,22 +443,7 @@ class RosterGenerator
             $gaps[] = [$gapStart, $to];
         }
 
-        if ($gaps === []) {
-            throw ValidationException::withMessages(['period_start' => 'كل أيام هذه الفترة لها جدول بالفعل.']);
-        }
-
-        return DB::transaction(function () use ($group, $gaps, $by): array {
-            $rosters = [];
-
-            foreach ($gaps as [$gapFrom, $gapTo]) {
-                for ($chunk = $gapFrom; $chunk->lte($gapTo); $chunk = $chunk->addDays(self::MAX_DAYS)) {
-                    $chunkTo = $chunk->addDays(self::MAX_DAYS - 1)->min($gapTo);
-                    $rosters[] = $this->generate($group, $chunk, $chunkTo, $by);
-                }
-            }
-
-            return $rosters;
-        });
+        return $gaps;
     }
 
     private function refuseBadPeriod(CarbonImmutable $from, CarbonImmutable $to): void

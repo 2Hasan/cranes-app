@@ -141,17 +141,6 @@ class RosterEntry extends Model
         };
     }
 
-    /** The label as people read it: the cycle's day off is told apart from the leaves people take. */
-    public function stateTitle(): string
-    {
-        return $this->stateKey() === self::STATUS_OFF ? self::offTitle($this->stateLabel()) : $this->stateLabel();
-    }
-
-    public static function offTitle(string $label): string
-    {
-        return $label === self::CYCLE_DAY_OFF ? 'إجازة الدورة' : $label;
-    }
-
     /** The same in one word or a code of one or two characters, for a whole month on one page. */
     public function stateShort(): string
     {

@@ -13,16 +13,10 @@
 </table>
 
 <table class="sheet-table">
-    <colgroup>
-        @foreach ($sheet['shifts'] as $shift)
-            <col style="width: {{ round($shiftWidth * 0.64, 3) }}%">
-            <col style="width: {{ round($shiftWidth * 0.36, 3) }}%">
-        @endforeach
-    </colgroup>
     <thead>
         <tr>
             @foreach ($sheet['shifts'] as $shift)
-                <th class="name">نوبة {{ $shift['name'] }}</th>
+                <th class="name" style="width: {{ round($shiftWidth * 0.64, 3) }}%">نوبة {{ $shift['name'] }}</th>
                 <th class="group">{{ $shift['groups'] }}</th>
             @endforeach
         </tr>
@@ -31,7 +25,7 @@
         @foreach ($sheet['lines'] as $line)
             <tr>
                 @foreach ($line as $cell)
-                    <td class="name">{{ $cell['name'] ?? '' }}@if ($cell['cover'] ?? false) <span class="tag">تغطية</span>@endif</td>
+                    @include('reports.sheet-name', ['cell' => $cell])
                     <td class="{{ in_array($cell['kind'] ?? '', ['leave', 'absent'], true) ? 'code reason' : 'code' }}">{{ $cell['code'] ?? '' }}</td>
                 @endforeach
             </tr>

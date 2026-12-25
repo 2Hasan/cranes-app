@@ -70,7 +70,7 @@ class LeaveDaysInReportsTest extends TestCase
         $days = app(EmployeeReport::class)->build($employee, $this->start(), $this->start()->addDays(4))['days'];
 
         $this->assertSame(
-            [['نهار', 'نوبة'], ['أول ليل', 'إجازة مرضية'], ['آخر ليل', 'نوبة'], ['راحة', 'راحة'], ['إجازة الدورة', 'راحة']],
+            [['نهار', 'نوبة'], ['أول ليل', 'إجازة مرضية'], ['آخر ليل', 'نوبة'], ['راحة', 'راحة'], ['إجازة', 'راحة']],
             array_map(fn (array $day): array => [$day['shift'], $day['status']], $days),
         );
     }

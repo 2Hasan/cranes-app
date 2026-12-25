@@ -32,6 +32,14 @@ class LeaveLedger
         return $day->format('m-d') >= (string) $this->settings->get('leave_year_start') ? $day->year : $day->year - 1;
     }
 
+    /** @return array{CarbonImmutable, CarbonImmutable} The first and the last day of a leave year. */
+    public function leaveYearPeriod(int $year): array
+    {
+        $first = CarbonImmutable::parse("{$year}-".$this->settings->get('leave_year_start'));
+
+        return [$first, $first->addYear()->subDay()];
+    }
+
     /**
      * Credits the year's annual entitlement once per employee, type and year. What is left of the balance carries
      * into the new year, all of it unless the settings cap it: then what is above the cap expires first.

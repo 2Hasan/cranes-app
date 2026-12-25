@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Filament\Resources\Tires\Pages\ListTireTransfers;
+use App\Models\Employee;
 use App\Models\Site;
 use App\Models\TireOwner;
 use App\Models\TireTransfer;
@@ -51,7 +52,7 @@ class TireTransferPageTest extends TestCase
             ->callTableAction('recordReturn', $transfer, [
                 'returned_quantity' => 60,
                 'damaged_quantity' => 10,
-                'returned_by' => 'سالم',
+                'employee_ids' => [Employee::factory()->create(['full_name' => 'سالم'])->getKey()],
                 'returned_at' => '2026-11-11 14:00:00',
             ])
             ->assertHasNoTableActionErrors();

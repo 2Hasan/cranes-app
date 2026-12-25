@@ -6,6 +6,7 @@ use App\Enums\AdminNavigation;
 use App\Enums\EmployeeStatus;
 use App\Enums\WorkType;
 use App\Filament\Resources\DayStaff\Pages\ManageDayStaff;
+use App\Filament\Resources\LeaveBalances\LeaveBalanceResource;
 use App\Models\DaySchedule;
 use App\Models\Employee;
 use App\Models\WorkGroup;
@@ -106,6 +107,7 @@ class DayStaffResource extends Resource
                         'working_weekdays' => $record->daySchedule?->working_weekdays ?? [],
                     ])
                     ->using(fn (Employee $record, array $data): Employee => self::save($record, $data)),
+                LeaveBalanceResource::detailsAction(),
                 ActionGroup::make([
                     Action::make('moveToShift')
                         ->label('نقل إلى النوبات')

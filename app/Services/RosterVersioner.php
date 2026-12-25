@@ -264,22 +264,49 @@ class RosterVersioner
             throw ValidationException::withMessages(['roster' => 'الجدول معتمد في نسخة سابقة، ولا يمكن حذفه.']);
         }
 
-        DB::transaction(function () use ($roster, $by): void {
-            $versionIds = $roster->versions()->pluck('id');
-            $entryIds = RosterEntry::query()->whereIn('roster_version_id', $versionIds)->pluck('id');
+        $this->erase($roster, $by, 'roster.delete_draft');
+    }
 
-            CallSignUsage::query()->whereIn('roster_entry_id', $entryIds)->delete();
-            RosterEntry::query()->whereIn('id', $entryIds)->delete();
-            RosterVersion::query()->whereIn('id', $versionIds)->delete();
+    /**
+     * Deletes the roster of a period for every group, approved or not, with all its versions. Leave, covers, points and
+     * day notes are kept on their own and stay. Only the system admin may, and only with a reason.
+     */
+    public function deletePeriod(Roster $roster, User $by, string $reason): void
+    {
+        if (! $by->hasRole('admin')) {
+            throw ValidationException::withMessages(['roster' => 'حذف الجدول المعتمد لمدير النظام فقط.']);
+        }
+
+        if (blank($reason)) {
+            throw ValidationException::withMessages(['reason' => 'اكتب سبب حذف الجدول.']);
+        }
+
+        DB::transaction(function () use ($roster, $by, $reason): void {
+            foreach ($roster->samePeriod()->lockForUpdate()->get() as $own) {
+                $this->erase($own, $by, 'roster.delete_approved', $reason);
+            }
+        });
+    }
+
+    private function erase(Roster $roster, User $by, string $action, ?string $reason = null): void
+    {
+        DB::transaction(function () use ($roster, $by, $action, $reason): void {
+            $entries = RosterEntry::query()->whereIn('roster_version_id', $roster->versions()->select('id'));
+
+            CallSignUsage::query()->whereIn('roster_entry_id', $entries->clone()->select('id'))->delete();
+            $entries->delete();
+            $roster->versions()->delete();
 
             $this->audit->record(
-                action: 'roster.delete_draft',
+                action: $action,
                 subject: $roster,
                 before: [
+                    'group' => $roster->group->name,
                     'period_start' => $roster->period_start->toDateString(),
                     'period_end' => $roster->period_end->toDateString(),
                     'by' => $by->getKey(),
                 ],
+                reason: $reason,
             );
 
             $roster->delete();

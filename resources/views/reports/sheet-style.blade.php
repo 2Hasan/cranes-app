@@ -8,5 +8,6 @@
     .sheet-table td.reason { font-size: 12px; padding: 2px; }
     .sheet-table .label, .sheet-table .value { font-weight: bold; }
     .sheet-table .tag { font-size: 11px; color: #555555; }
+    .sheet-table td.noted { background: #fff27a; font-weight: bold; }
     .sheet-off { margin-top: 12px; }
 </style>

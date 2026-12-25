@@ -15,7 +15,7 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * Reward claims: eligible when the points are there, requested by the employee, approved by a supervisor.
- * Approval takes the points and credits the leave in one transaction, both keyed to the claim.
+ * Approval takes the points and credits the leave in one transaction, both keyed to the claim, or does neither.
  */
 class RewardService
 {
@@ -130,6 +130,8 @@ class RewardService
             $employee = $locked->employee;
             $rule = $locked->rule;
 
+            $this->refuseWithoutDays($rule);
+
             $this->points->redeem(
                 employee: $employee,
                 points: (int) $locked->points_snapshot,
@@ -138,20 +140,8 @@ class RewardService
                 reason: 'استبدال نقاط بمكافأة: '.$rule->name,
             );
 
-            if ($rule->reward_type === RewardRule::TYPE_LEAVE_DAYS && $rule->reward_days) {
-                $type = $rule->leaveType ?? LeaveType::query()->where('code', 'extra')->firstOrFail();
-
-                $this->ledger->post(
-                    employee: $employee,
-                    type: $type,
-                    kind: LeaveLedgerEntry::KIND_REWARD_CREDIT,
-                    amount: (int) $rule->reward_days,
-                    key: "claim:{$locked->getKey()}:credit",
-                    reason: 'مكافأة نقاط: '.$rule->name,
-                    by: $by,
-                    sourceType: PointClaim::class,
-                    sourceId: $locked->getKey(),
-                );
+            if ($rule->givesLeave()) {
+                $this->addLeave($locked, $by);
             }
 
             $locked->update([
@@ -165,6 +155,33 @@ class RewardService
 
             return $locked;
         });
+    }
+
+    /**
+     * Adds the days of a reward that was approved while its rule had none, so its points were taken for nothing.
+     */
+    public function credit(PointClaim $claim, User $by): PointClaim
+    {
+        return DB::transaction(function () use ($claim, $by): PointClaim {
+            $locked = PointClaim::query()->whereKey($claim->getKey())->lockForUpdate()->firstOrFail();
+
+            if (! $locked->isMissingLeaveCredit()) {
+                throw ValidationException::withMessages(['status' => 'لا توجد أيام تُضاف: المكافأة غير معتمدة، أو ليست أيام إجازة، أو أُضيفت أيامها من قبل.']);
+            }
+
+            $this->refuseWithoutDays($locked->rule);
+            $this->addLeave($locked, $by);
+
+            $this->audit->record(action: 'reward.credit', subject: $locked, after: ['rule' => $locked->rule->name, 'days' => $locked->rule->reward_days]);
+
+            return $locked;
+        });
+    }
+
+    /** The balance a rule's days go to: the one chosen on the rule, or extra leave. */
+    public function leaveTypeOf(RewardRule $rule): LeaveType
+    {
+        return $rule->leaveType ?? LeaveType::query()->where('code', 'extra')->firstOrFail();
     }
 
     public function reject(PointClaim $claim, User $by, string $reason): PointClaim
@@ -183,5 +200,30 @@ class RewardService
         $this->audit->record(action: 'reward.reject', subject: $claim, reason: $reason);
 
         return $claim;
+    }
+
+    /** Points are never taken for a leave reward that would add nothing. */
+    private function refuseWithoutDays(RewardRule $rule): void
+    {
+        if ($rule->givesLeave() && (int) $rule->reward_days < 1) {
+            throw ValidationException::withMessages([
+                'reward_days' => "المكافأة «{$rule->name}» ليس فيها عدد أيام. اكتب عدد أيام الإجازة في «قواعد المكافآت» ثم أعد المحاولة.",
+            ]);
+        }
+    }
+
+    private function addLeave(PointClaim $claim, User $by): void
+    {
+        $this->ledger->post(
+            employee: $claim->employee,
+            type: $this->leaveTypeOf($claim->rule),
+            kind: LeaveLedgerEntry::KIND_REWARD_CREDIT,
+            amount: (int) $claim->rule->reward_days,
+            key: "claim:{$claim->getKey()}:credit",
+            reason: 'مكافأة نقاط: '.$claim->rule->name,
+            by: $by,
+            sourceType: PointClaim::class,
+            sourceId: $claim->getKey(),
+        );
     }
 }

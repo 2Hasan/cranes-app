@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Employee;
 use App\Models\Site;
 use App\Models\TireIntake;
 use App\Models\TireOwner;
@@ -10,6 +11,7 @@ use App\Models\User;
 use App\Services\TireStock;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -22,7 +24,7 @@ class TireEditDeleteTest extends TestCase
         [$traffic, $fursiya, $owner, $user, $stock] = $this->setup_();
         $stock->addIntake($traffic, $owner, 1500, Carbon::parse('2026-11-01'), null, $user);
         $transfer = $stock->transfer($traffic, $fursiya, $owner, 100, 'أحمد', now(), null, $user);
-        $stock->recordReturn($transfer, 60, 10, 'سالم', now(), $user);
+        $stock->recordReturn($transfer, 60, 10, $this->bringers(), now(), $user);
 
         $stock->deleteTransfer($transfer);
 
@@ -52,7 +54,7 @@ class TireEditDeleteTest extends TestCase
         [$traffic, $fursiya, $owner, $user, $stock] = $this->setup_();
         $stock->addIntake($traffic, $owner, 100, Carbon::parse('2026-11-01'), null, $user);
         $transfer = $stock->transfer($traffic, $fursiya, $owner, 50, 'أحمد', now(), null, $user);
-        $stock->recordReturn($transfer, 30, 0, 'سالم', now(), $user);
+        $stock->recordReturn($transfer, 30, 0, $this->bringers(), now(), $user);
 
         $this->expectException(ValidationException::class);
 
@@ -76,11 +78,11 @@ class TireEditDeleteTest extends TestCase
         [$traffic, $fursiya, $owner, $user, $stock] = $this->setup_();
         $stock->addIntake($traffic, $owner, 100, Carbon::parse('2026-11-01'), null, $user);
         $transfer = $stock->transfer($traffic, $fursiya, $owner, 20, 'أحمد', now(), null, $user);
-        $return = $stock->recordReturn($transfer, 10, 0, 'سالم', now(), $user);
+        $return = $stock->recordReturn($transfer, 10, 0, $this->bringers(), now(), $user);
 
         $this->expectException(ValidationException::class);
 
-        $stock->updateReturn($return, 25, 0, 'سالم', now());
+        $stock->updateReturn($return, 25, 0, $this->bringers(), now());
     }
 
     public function test_editing_a_damage_adjusts_the_site_balance(): void
@@ -105,5 +107,11 @@ class TireEditDeleteTest extends TestCase
         $user = User::factory()->create();
 
         return [$traffic, $fursiya, $owner, $user, app(TireStock::class)];
+    }
+
+    /** @return Collection<int, Employee> */
+    private function bringers(): Collection
+    {
+        return Employee::factory()->count(1)->create();
     }
 }

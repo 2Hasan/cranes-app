@@ -6,6 +6,7 @@ use App\Enums\EmployeeStatus;
 use App\Exports\RosterExport;
 use App\Filament\Concerns\ApprovesRosterChanges;
 use App\Filament\Concerns\EditsRosterEntries;
+use App\Filament\Concerns\WritesDayNotes;
 use App\Filament\Resources\Rosters\RosterResource;
 use App\Filament\Resources\WorkGroups\WorkGroupResource;
 use App\Models\CallSign;
@@ -29,6 +30,7 @@ use App\Services\RosterVersioner;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
+use Filament\Forms\Components\Textarea;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
 use Illuminate\Contracts\Support\Htmlable;
@@ -48,6 +50,7 @@ class ViewRoster extends ViewRecord
 {
     use ApprovesRosterChanges;
     use EditsRosterEntries;
+    use WritesDayNotes;
 
     protected static string $resource = RosterResource::class;
 
@@ -96,6 +99,7 @@ class ViewRoster extends ViewRecord
             $this->status() === RosterPeriod::PENDING => 'التعديلات لا تظهر في جدول المشاركة ولا للموظفين حتى تُعتمد.',
             $this->status() === RosterPeriod::DRAFT => 'اضغط على موظف لتبديله أو نقله أو إعطائه إجازة، ثم اعتمد الجدول.',
             $this->editing => 'اضغط على موظف لتبديله أو نقله أو إعطائه إجازة.',
+            $this->gridMode !== 'month' => 'اضغط على موظف أو أكثر لكتابة مهمة تحت أسمائهم. لتغيير النوبات اضغط «تعديل».',
             default => '',
         };
     }
@@ -120,6 +124,11 @@ class ViewRoster extends ViewRecord
         return app(RosterSelection::class)->alongside($this->getRecord(), $day, $day)[$day->toDateString()];
     }
 
+    protected function noteDay(): CarbonImmutable
+    {
+        return $this->selectedDay();
+    }
+
     /** @return Collection<int, RosterVersion> */
     public function drafts(): Collection
     {
@@ -132,10 +141,11 @@ class ViewRoster extends ViewRecord
     }
 
     /**
-     * Why someone may be missing from the roster: active groups that are not on it, people who join a group after its
-     * first day, and shift staff in no group.
+     * Why someone may be missing from the roster: active groups that are not on it on some of its days, people who join a
+     * group after its first day, and shift staff in no group. Also the groups shown from a draft of another period,
+     * which an approval here leaves out.
      *
-     * @return array{late: list<string>, groups: list<string>, ungrouped: int}
+     * @return array{late: list<string>, groups: list<string>, elsewhere: list<array{group: string, period: string, url: string}>, ungrouped: int}
      */
     public function missing(): array
     {
@@ -148,7 +158,14 @@ class ViewRoster extends ViewRecord
                 ->map(fn (EmployeeGroupAssignment $placement): string => $placement->employee->full_name.' ('.$placement->starts_on->format('j/n').')')
                 ->values()
                 ->all(),
-            'groups' => app(RosterGenerator::class)->groupsWithout($this->period()->rosters()->pluck('work_group_id')->all()),
+            'groups' => app(RosterGenerator::class)->groupsWithout($from, $to),
+            'elsewhere' => $this->period()->draftsOfOtherPeriods()
+                ->map(fn (Roster $roster): array => [
+                    'group' => $roster->group->name,
+                    'period' => $roster->period_start->format('j/n').' – '.$roster->period_end->format('j/n/Y'),
+                    'url' => self::getUrl(['record' => $roster]),
+                ])
+                ->all(),
             'ungrouped' => Employee::query()
                 ->shift()
                 ->where('status', EmployeeStatus::Active)
@@ -301,6 +318,22 @@ class ViewRoster extends ViewRecord
                         ->modalDescription('تُحذف مسودة هذه الفترة ونوباتها لكل المجموعات نهائياً. الجدول الذي اعتُمد من قبل لا يُحذف.')
                         ->modalSubmitActionLabel('حذف')
                         ->action(fn () => $this->deleteDraft()),
+                    Action::make('deleteApproved')
+                        ->label('حذف الجدول المعتمد')
+                        ->icon('heroicon-o-trash')
+                        ->color('danger')
+                        ->visible(fn (): bool => (auth()->user()?->hasRole('admin') ?? false) && $this->period()->wasApproved())
+                        ->requiresConfirmation()
+                        ->modalHeading(fn (): string => 'حذف جدول '.$this->getRecord()->period_start->format('j/n').' – '.$this->getRecord()->period_end->format('j/n/Y'))
+                        ->modalDescription(fn (): string => $this->deletionWarning())
+                        ->modalSubmitActionLabel('حذف نهائياً')
+                        ->schema([
+                            Textarea::make('reason')
+                                ->label('سبب الحذف')
+                                ->required()
+                                ->maxLength(500),
+                        ])
+                        ->action(fn (array $data, Action $action) => $this->deleteApproved($data['reason'], $action)),
                 ])->dropdown(false),
             ])
                 ->label('المزيد')
@@ -390,6 +423,29 @@ class ViewRoster extends ViewRecord
         }
 
         Notification::make()->title('حُذفت المسودة')->success()->send();
+
+        $this->redirect(RosterResource::getUrl('index'));
+    }
+
+    private function deletionWarning(): string
+    {
+        $covers = $this->period()->approvedCovers();
+
+        return 'يُحذف جدول هذه الفترة لكل المجموعات بكل نسخه ونداءاته، ولا يمكن استرجاعه. تختفي نوباته من التقارير ومن صفحات الموظفين. الإجازات والنقاط والملاحظات تبقى.'
+            .($covers > 0 ? " في الفترة أيام تغطية معتمدة: {$covers}، ولا تظهر في الجدول الجديد إلا إذا أُضيفت من جديد." : '');
+    }
+
+    private function deleteApproved(string $reason, Action $action): void
+    {
+        try {
+            app(RosterVersioner::class)->deletePeriod($this->getRecord(), auth()->user(), $reason);
+        } catch (ValidationException $exception) {
+            $this->notifyRefused('لم يُحذف الجدول', $exception);
+
+            $action->halt();
+        }
+
+        Notification::make()->title('حُذف الجدول')->success()->send();
 
         $this->redirect(RosterResource::getUrl('index'));
     }

@@ -2,17 +2,21 @@
 
 namespace App\Filament\Resources\Tires\Pages;
 
+use App\Enums\EmployeeStatus;
 use App\Filament\Resources\TireDamages\TireDamageResource;
 use App\Filament\Resources\TireIntakes\TireIntakeResource;
 use App\Filament\Resources\TireOwnerReturns\TireOwnerReturnResource;
 use App\Filament\Resources\TireReturns\TireReturnResource;
 use App\Filament\Resources\Tires\TireTransferResource;
 use App\Filament\Widgets\TireBalanceOverview;
+use App\Models\Employee;
+use App\Models\TireReturn;
 use App\Services\TireStock;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\DateTimePicker;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
@@ -245,6 +249,31 @@ class ListTireTransfers extends ListRecords
 
             throw new Halt;
         }
+    }
+
+    /**
+     * Who brought the tires back, one or several of the active employees. A return recorded with a typed name shows it,
+     * and keeps it until employees are chosen.
+     */
+    public static function returnedByField(?TireReturn $return = null): Select
+    {
+        $chosen = $return?->employees->modelKeys() ?? [];
+        $typedOnly = $return !== null && $chosen === [];
+
+        return Select::make('employee_ids')
+            ->label('من رجعها')
+            ->multiple()
+            ->options(fn (): array => Employee::withTrashed()
+                ->where(fn ($active) => $active->whereNull('deleted_at')->where('status', EmployeeStatus::Active))
+                ->orWhereKey($chosen)
+                ->orderBy('full_name')
+                ->pluck('full_name', 'id')
+                ->all())
+            ->searchable()
+            ->required(! $typedOnly)
+            ->helperText($typedOnly
+                ? 'الاسم المكتوب عند التسجيل: '.$return->returned_by.'. اختر الموظفين ليُحسب الاسترجاع في نقاطهم.'
+                : 'اختر موظفاً أو أكثر. يُحسب الاسترجاع في نقاط كل واحد منهم.');
     }
 
     public static function siteNameField(string $name, string $label): TextInput

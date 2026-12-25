@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\MorphOne;
 
 class PointClaim extends Model
 {
@@ -68,5 +69,17 @@ class PointClaim extends Model
     public function rule(): BelongsTo
     {
         return $this->belongsTo(RewardRule::class, 'reward_rule_id');
+    }
+
+    /** The days this reward added to a leave balance. @return MorphOne<LeaveLedgerEntry, $this> */
+    public function leaveCredit(): MorphOne
+    {
+        return $this->morphOne(LeaveLedgerEntry::class, 'source')->where('kind', LeaveLedgerEntry::KIND_REWARD_CREDIT);
+    }
+
+    /** Approved for days of leave that never reached the balance, because the rule had no days then. */
+    public function isMissingLeaveCredit(): bool
+    {
+        return $this->status === self::STATUS_APPROVED && $this->rule->givesLeave() && $this->leaveCredit === null;
     }
 }

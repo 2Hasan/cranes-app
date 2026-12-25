@@ -16,6 +16,7 @@ use App\Services\DailySheet;
 use App\Services\PatternAssignments;
 use App\Services\RosterApprover;
 use App\Services\RosterChecker;
+use App\Services\RosterGenerator;
 use App\Services\RosterSelection;
 use App\Services\RosterSuggester;
 use App\Services\RosterVersioner;
@@ -169,6 +170,49 @@ class RosterPageTest extends TestCase
             ->assertNotified('أُضيفت الأسماء من بداية الجدول');
 
         $this->assertNotNull($this->findEntry($roster, 'متأخر'));
+    }
+
+    public function test_a_picked_person_is_offered_rest_once_when_two_groups_rest(): void
+    {
+        $this->fiveGroups();
+        $this->group('و', 2);
+        $roster = app(RosterGenerator::class)->generateAll($this->start(), $this->start()->addDays(4), $this->admin)['rosters'][0];
+
+        $html = $this->page($roster)->call('clickCell', $this->entry($roster, 'موظف أ')->getKey())->html();
+
+        // The two other shifts, rest and the cycle's day off.
+        $this->assertSame(4, substr_count($html, 'نقل إلى هنا'));
+    }
+
+    public function test_a_group_shown_from_a_draft_of_another_period_is_named_as_such_and_not_as_missing(): void
+    {
+        $groups = $this->fiveGroups();
+        $longer = $this->generate($groups[0], 10);
+        $rosters = array_map(fn (WorkGroup $group): Roster => $this->generate($group), array_slice($groups, 1));
+
+        $this->page($rosters[0])
+            ->assertSee('موظف أ')
+            ->assertDontSee('ليست في الجدول')
+            ->assertSee('من جدول آخر لم يُعتمد')
+            ->assertSee(ViewRoster::getUrl(['record' => $longer]));
+
+        app(RosterApprover::class)->approve($longer->latestVersion(), $this->admin, 'اعتماد');
+
+        $this->page($rosters[0])->assertSee('موظف أ')->assertDontSee('من جدول آخر لم يُعتمد');
+    }
+
+    public function test_a_group_without_a_roster_on_some_of_the_days_is_missing_until_the_names_are_updated(): void
+    {
+        $groups = $this->fiveGroups();
+        $this->generate($groups[0], 2);
+        $rosters = array_map(fn (WorkGroup $group): Roster => $this->generate($group), array_slice($groups, 1));
+
+        $this->page($rosters[0])
+            ->assertSee('ليست في الجدول')
+            ->callAction('updateNames')
+            ->assertDontSee('ليست في الجدول');
+
+        $this->assertSame(2, Roster::query()->where('work_group_id', $groups[0]->getKey())->count());
     }
 
     public function test_updating_the_names_says_so_when_none_is_missing(): void

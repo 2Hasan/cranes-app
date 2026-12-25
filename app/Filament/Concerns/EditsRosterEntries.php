@@ -190,7 +190,7 @@ trait EditsRosterEntries
                 Placeholder::make('move')
                     ->label('النقل')
                     ->content(fn (): string => $this->describeEntry((int) $arguments['entry']).'  إلى  '
-                        .($arguments['shift'] === null ? RosterEntry::offTitle($arguments['off']) : ShiftType::query()->whereKey($arguments['shift'])->value('name'))),
+                        .($arguments['shift'] === null ? $arguments['off'] : ShiftType::query()->whereKey($arguments['shift'])->value('name'))),
                 ...$this->confirmationFields([(int) $arguments['entry']]),
             ])
             ->action(function (array $arguments, array $data, Action $action): void {
@@ -413,7 +413,7 @@ trait EditsRosterEntries
     /**
      * The picked person for the panel, with the places they can move to on that day.
      *
-     * @return array{id: int, name: string, state: string, kind: string, date: string, day: string, targets: list<array{label: string, kind: string, shift: ?int, off: ?string}>, can_leave: bool, can_sign: bool, can_cover: bool}|null
+     * @return array{id: int, name: string, group: string, state: string, kind: string, date: string, day: string, targets: list<array{label: string, kind: string, shift: ?int, off: ?string}>, can_leave: bool, can_sign: bool, can_cover: bool}|null
      */
     public function picked(): ?array
     {
@@ -427,7 +427,7 @@ trait EditsRosterEntries
         $targets = ShiftType::query()->where('is_active', true)->orderBy('starts_at')->get()
             ->map(fn (ShiftType $shift): array => ['label' => $shift->name, 'kind' => $shift->code, 'shift' => $shift->getKey(), 'off' => null])
             ->concat(array_map(
-                fn (string $label): array => ['label' => RosterEntry::offTitle($label), 'kind' => RosterEntry::STATUS_OFF, 'shift' => null, 'off' => $label],
+                fn (string $label): array => ['label' => $label, 'kind' => RosterEntry::STATUS_OFF, 'shift' => null, 'off' => $label],
                 ['راحة', RosterEntry::CYCLE_DAY_OFF],
             ))
             ->reject(fn (array $target): bool => $target['shift'] === null
@@ -439,7 +439,8 @@ trait EditsRosterEntries
         return [
             'id' => $entry->getKey(),
             'name' => $entry->employee->full_name,
-            'state' => $entry->stateTitle(),
+            'group' => $entry->version->roster->group->letter(),
+            'state' => $entry->stateLabel(),
             'kind' => $entry->stateKey(),
             'date' => $entry->work_date->toDateString(),
             'day' => CarbonImmutable::instance($entry->work_date)->locale('ar')->translatedFormat('l').' '.$entry->work_date->format('j/n'),
@@ -497,7 +498,7 @@ trait EditsRosterEntries
                 'entries' => [$editor->snapshot($entry)],
                 'reason' => $reason,
                 'title' => 'تم النقل',
-                'label' => $entry->employee->full_name.' إلى '.($shift->name ?? RosterEntry::offTitle($offLabel)).' ('.$entry->work_date->format('j/n').')',
+                'label' => $entry->employee->full_name.' إلى '.($shift->name ?? $offLabel).' ('.$entry->work_date->format('j/n').')',
             ];
 
             $editor->setShift($entry, $shift, $reason, $offLabel);
@@ -567,7 +568,7 @@ trait EditsRosterEntries
     /** An entry with the leave that covers its day, as the schedule shows it. */
     private function entryWithLeave(int $entryId): RosterEntry
     {
-        $entry = RosterEntry::query()->with(['employee', 'shiftType', 'version'])->findOrFail($entryId);
+        $entry = RosterEntry::query()->with(['employee', 'shiftType', 'version.roster.group'])->findOrFail($entryId);
 
         return app(Schedule::class)->withLeave($entry);
     }
@@ -577,7 +578,7 @@ trait EditsRosterEntries
     {
         $entry = $this->entryWithLeave($entryId);
 
-        return $entry->employee->full_name.' ('.($entry->status === RosterEntry::STATUS_COVER ? 'تغطية ' : '').$entry->stateTitle()
+        return $entry->employee->full_name.' ('.($entry->status === RosterEntry::STATUS_COVER ? 'تغطية ' : '').$entry->stateLabel()
             .'، '.CarbonImmutable::instance($entry->work_date)->locale('ar')->translatedFormat('l').' '.$entry->work_date->format('j/n').')';
     }
 
@@ -590,7 +591,7 @@ trait EditsRosterEntries
         return app(RosterSuggester::class)
             ->candidates($this->versionsOn($day), $day, $entry->employee_id)
             ->mapWithKeys(fn (RosterEntry $candidate): array => [
-                $candidate->getKey() => $candidate->employee->full_name.' — '.app(Schedule::class)->withLeave($candidate)->stateTitle(),
+                $candidate->getKey() => $candidate->employee->full_name.' — '.app(Schedule::class)->withLeave($candidate)->stateLabel(),
             ])
             ->all();
     }

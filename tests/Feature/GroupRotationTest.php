@@ -155,7 +155,7 @@ class GroupRotationTest extends TestCase
 
         $grid = app(RosterGrid::class)->build(app(RosterSelection::class)->period($this->generate($group)));
 
-        $this->assertSame(['نهار', 'أول ليل', 'آخر ليل', 'راحة', 'إجازة الدورة'], array_column($grid['groups'][0]['rows'][0]['cells'], 'label'));
+        $this->assertSame(['نهار', 'أول ليل', 'آخر ليل', 'راحة', 'إجازة'], array_column($grid['groups'][0]['rows'][0]['cells'], 'label'));
     }
 
     public function test_a_shift_is_headed_by_the_group_that_works_it_and_by_none_when_empty(): void
@@ -232,8 +232,8 @@ class GroupRotationTest extends TestCase
 
         $groups = app(RosterGrid::class)->build(app(RosterSelection::class)->period($rosters[0]))['groups'];
 
-        $this->assertSame(['نهار', 'أول ليل', 'آخر ليل', 'راحة', 'إجازة الدورة'], array_column($groups[0]['summary'], 'label'));
-        $this->assertSame(['إجازة الدورة', 'نهار', 'أول ليل', 'آخر ليل', 'راحة'], array_column($groups[1]['summary'], 'label'));
+        $this->assertSame(['نهار', 'أول ليل', 'آخر ليل', 'راحة', 'إجازة'], array_column($groups[0]['summary'], 'label'));
+        $this->assertSame(['إجازة', 'نهار', 'أول ليل', 'آخر ليل', 'راحة'], array_column($groups[1]['summary'], 'label'));
         $this->assertSame(['أ', 'ب', 'ج', 'د', 'هـ'], array_column($groups, 'letter'));
     }
 

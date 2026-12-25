@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Employees\Tables;
 use App\Enums\EmployeeStatus;
 use App\Filament\Resources\DayStaff\DayStaffResource;
 use App\Filament\Resources\Employees\Schemas\EmployeeForm;
+use App\Filament\Resources\LeaveBalances\LeaveBalanceResource;
 use App\Models\CallSign;
 use App\Models\CallSignUsage;
 use App\Models\Employee;
@@ -103,6 +104,7 @@ class EmployeesTable
                     ->label('تعديل')
                     ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)
                     ->using(fn (Employee $record, array $data): Employee => EmployeeForm::save($record, $data)),
+                LeaveBalanceResource::detailsAction(),
                 ActionGroup::make([
                     Action::make('personalPattern')
                         ->label('نمط خاص')

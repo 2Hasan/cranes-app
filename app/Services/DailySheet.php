@@ -20,6 +20,7 @@ class DailySheet
     public function __construct(
         private RosterSelection $selection,
         private Schedule $schedule,
+        private DayNotes $notes,
     ) {}
 
     /**
@@ -47,14 +48,14 @@ class DailySheet
 
     /**
      * A sheet for each date, from the versions on show on it. A cell's code is the call sign, or for someone away the
-     * type of leave.
+     * type of leave, and its note is the task written for them that day.
      *
      * @param  array<string, list<int>>  $versionIds  The versions on show, by date.
      * @return list<array{
      *     date: string, weekday: string, date_label: string, has_roster: bool,
-     *     shifts: list<array{id: int, code: string, name: string, hours: string, groups: string, people: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool}>, away: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool}>}>,
-     *     lines: list<list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool}|null>>,
-     *     off: list<array{label: string, title: string, groups: string, people: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool}>}>
+     *     shifts: list<array{id: int, code: string, name: string, hours: string, groups: string, people: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string}>, away: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string}>}>,
+     *     lines: list<list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string}|null>>,
+     *     off: list<array{label: string, groups: string, people: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string}>}>
      * }>
      */
     public function days(array $versionIds): array
@@ -69,12 +70,14 @@ class DailySheet
             ->groupBy(fn (RosterEntry $entry): string => $entry->work_date->toDateString());
         $leaves = $this->schedule->leaves(CarbonImmutable::parse(min($dates)), CarbonImmutable::parse(max($dates)))
             ->filter(fn (LeaveRequest $leave): bool => $leave->employee?->work_type === WorkType::Shift);
+        $notes = $this->notes->between(CarbonImmutable::parse(min($dates)), CarbonImmutable::parse(max($dates)));
 
         return array_map(fn (string $date): array => $this->day(
             CarbonImmutable::parse($date),
             $entries->get($date, collect()),
             $leaves->filter(fn (LeaveRequest $leave, string $key): bool => str_ends_with($key, '|'.$date))->values(),
             $shifts,
+            $notes,
             $versionIds[$date] !== [],
         ), $dates);
     }
@@ -98,16 +101,19 @@ class DailySheet
      * @param  Collection<int, RosterEntry>  $entries  The day's entries.
      * @param  Collection<int, LeaveRequest>  $leaves  The leaves of the shift staff that cover the day.
      * @param  Collection<int, ShiftType>  $shifts
+     * @param  Collection<string, string>  $notes  By employee and date, as Schedule::key() writes them.
      * @return array<string, mixed>
      */
-    private function day(CarbonImmutable $day, Collection $entries, Collection $leaves, Collection $shifts, bool $hasRoster): array
+    private function day(CarbonImmutable $day, Collection $entries, Collection $leaves, Collection $shifts, Collection $notes, bool $hasRoster): array
     {
+        $noteOf = fn (int $employeeId): ?string => $notes->get(Schedule::key($employeeId, $day->toDateString()));
+        $cell = fn (RosterEntry $entry): array => $this->cell($entry, $noteOf($entry->employee_id));
         $entries = $entries->sortBy([
             fn (RosterEntry $a, RosterEntry $b): int => ($a->callSign->sort_order ?? PHP_INT_MAX) <=> ($b->callSign->sort_order ?? PHP_INT_MAX),
             fn (RosterEntry $a, RosterEntry $b): int => $a->employee->full_name <=> $b->employee->full_name,
         ])->values();
 
-        $columns = $shifts->map(function (ShiftType $shift) use ($entries): array {
+        $columns = $shifts->map(function (ShiftType $shift) use ($entries, $cell): array {
             $planned = $entries->where('shift_type_id', $shift->getKey());
 
             return [
@@ -116,23 +122,23 @@ class DailySheet
                 'name' => $shift->name,
                 'hours' => substr((string) $shift->starts_at, 0, 5).' – '.substr((string) $shift->ends_at, 0, 5),
                 'groups' => $this->letters($planned),
-                'people' => $planned->filter->isOnShift()->map($this->cell(...))->values()->all(),
-                'away' => $planned->reject->isOnShift()->map($this->cell(...))->values()->all(),
+                'people' => $planned->filter->isOnShift()->map($cell)->values()->all(),
+                'away' => $planned->reject->isOnShift()->map($cell)->values()->all(),
             ];
         })->values()->all();
 
         // Someone on leave with no shift that day has no column of their own, so they go where there is most room.
         $listed = $entries->whereNotNull('shift_type_id')->pluck('employee_id');
         $restingOnLeave = $entries->whereNull('shift_type_id')->filter->isOnLeave();
-        $others = $restingOnLeave->map($this->cell(...))->concat(
+        $others = $restingOnLeave->map($cell)->concat(
             $leaves->reject(fn (LeaveRequest $leave): bool => $listed->contains($leave->employee_id)
                 || $restingOnLeave->contains('employee_id', $leave->employee_id))
-                ->map($this->leaveCell(...)),
+                ->map(fn (LeaveRequest $leave): array => $this->leaveCell($leave, $noteOf($leave->employee_id))),
         );
 
-        foreach ($columns === [] ? [] : $others as $cell) {
+        foreach ($columns === [] ? [] : $others as $other) {
             $counts = array_map(fn (array $column): int => count($column['away']), $columns);
-            $columns[array_search(min($counts), $counts, true)]['away'][] = $cell;
+            $columns[array_search(min($counts), $counts, true)]['away'][] = $other;
         }
 
         return [
@@ -142,30 +148,35 @@ class DailySheet
             'has_roster' => $hasRoster,
             'shifts' => $columns,
             'lines' => SheetLayout::sheet(array_column($columns, 'people'), array_column($columns, 'away')),
-            'off' => $this->off($entries->whereNull('shift_type_id')->reject->isOnLeave()),
+            'off' => $this->off($entries->whereNull('shift_type_id')->reject->isOnLeave(), $cell),
         ];
     }
 
     /**
-     * Those with no shift that day, one column for each reason. Rest and the cycle's day off are always there, so
-     * someone can be moved to them.
+     * Those with no shift that day, a box for each group under each reason. Rest and the cycle's day off are always
+     * there, with an empty box when nobody is on them, so someone can be moved to them.
      *
      * @param  Collection<int, RosterEntry>  $entries
+     * @param  callable(RosterEntry): array<string, mixed>  $cell
      * @return list<array<string, mixed>>
      */
-    private function off(Collection $entries): array
+    private function off(Collection $entries, callable $cell): array
     {
         $byLabel = $entries->groupBy(fn (RosterEntry $entry): string => $entry->stateLabel());
 
         return collect(['راحة', RosterEntry::CYCLE_DAY_OFF])
             ->merge($byLabel->keys())
             ->unique()
-            ->map(fn (string $label): array => [
-                'label' => $label,
-                'title' => RosterEntry::offTitle($label),
-                'groups' => $this->letters($byLabel->get($label, collect())),
-                'people' => $byLabel->get($label, collect())->map($this->cell(...))->values()->all(),
-            ])
+            ->flatMap(fn (string $label): Collection => $byLabel->get($label, collect())
+                ->groupBy(fn (RosterEntry $entry): string => $entry->version->roster->group->letter())
+                ->sortKeys()
+                ->whenEmpty(fn (): Collection => collect(['' => collect()]))
+                ->map(fn (Collection $own, string $letter): array => [
+                    'label' => $label,
+                    'groups' => $letter,
+                    'people' => $own->map($cell)->values()->all(),
+                ])
+                ->values())
             ->values()
             ->all();
     }
@@ -183,8 +194,8 @@ class DailySheet
         return $counts->filter(fn (int $count): bool => $count * 2 >= $counts->max())->keys()->sort()->implode('، ');
     }
 
-    /** @return array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool} */
-    private function cell(RosterEntry $entry): array
+    /** @return array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string} */
+    private function cell(RosterEntry $entry, ?string $note): array
     {
         return [
             'entry_id' => $entry->getKey(),
@@ -198,11 +209,12 @@ class DailySheet
             'group' => $entry->version->roster->group->letter(),
             'kind' => $entry->stateKey(),
             'cover' => $entry->status === RosterEntry::STATUS_COVER,
+            'note' => $note,
         ];
     }
 
-    /** @return array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool} */
-    private function leaveCell(LeaveRequest $leave): array
+    /** @return array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string} */
+    private function leaveCell(LeaveRequest $leave, ?string $note): array
     {
         return [
             'entry_id' => null,
@@ -212,6 +224,7 @@ class DailySheet
             'group' => '',
             'kind' => RosterEntry::STATUS_LEAVE,
             'cover' => false,
+            'note' => $note,
         ];
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Tires\Tables;
 
 use App\Filament\Resources\Tires\Pages\ListTireTransfers;
+use App\Models\Employee;
 use App\Models\TireTransfer;
 use App\Services\TireStock;
 use Filament\Actions\Action;
@@ -97,10 +98,7 @@ class TireTransfersTable
                             ->minValue(0)
                             ->default(0)
                             ->required(),
-                        TextInput::make('returned_by')
-                            ->label('من رجعها')
-                            ->maxLength(120)
-                            ->required(),
+                        ListTireTransfers::returnedByField(),
                         DateTimePicker::make('returned_at')
                             ->label('التاريخ والوقت')
                             ->default(now())
@@ -112,7 +110,7 @@ class TireTransfersTable
                             $record,
                             (int) $data['returned_quantity'],
                             (int) $data['damaged_quantity'],
-                            $data['returned_by'],
+                            Employee::query()->findMany($data['employee_ids']),
                             Carbon::parse($data['returned_at']),
                             auth()->user(),
                         ));

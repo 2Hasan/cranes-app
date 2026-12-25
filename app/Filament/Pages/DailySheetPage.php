@@ -5,6 +5,7 @@ namespace App\Filament\Pages;
 use App\Enums\AdminNavigation;
 use App\Filament\Concerns\ApprovesRosterChanges;
 use App\Filament\Concerns\EditsRosterEntries;
+use App\Filament\Concerns\WritesDayNotes;
 use App\Models\Roster;
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
@@ -33,6 +34,7 @@ class DailySheetPage extends Page
 {
     use ApprovesRosterChanges;
     use EditsRosterEntries;
+    use WritesDayNotes;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedDocumentText;
 
@@ -156,6 +158,11 @@ class DailySheetPage extends Page
         return app(RosterSelection::class)->newest($day, $day)[$day->toDateString()];
     }
 
+    protected function noteDay(): CarbonImmutable
+    {
+        return $this->day();
+    }
+
     protected function getHeaderActions(): array
     {
         return [
@@ -174,6 +181,12 @@ class DailySheetPage extends Page
                         ? app(DailySheetPdf::class)->renderWeek($this->day(), $this->withOff)
                         : app(DailySheetPdf::class)->render($this->day(), $this->withOff);
                 }, 'daily-sheet-'.$this->shareLabel().'.pdf', ['Content-Type' => 'application/pdf'])),
+            Action::make('note')
+                ->label('مهمة أو ملاحظة')
+                ->icon('heroicon-o-chat-bubble-bottom-center-text')
+                ->color('gray')
+                ->visible(fn (): bool => ! $this->editing && $this->mode === 'day' && $this->canWriteNotes())
+                ->actionJs("\$wire.openNote('writeNote')"),
             Action::make('edit')
                 ->label('تعديل')
                 ->icon('heroicon-o-pencil-square')

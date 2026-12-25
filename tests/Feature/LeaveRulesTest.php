@@ -184,7 +184,7 @@ class LeaveRulesTest extends TestCase
 
         $schedule = app(EmployeePortal::class)->summary($employee, $this->start())['schedule'];
 
-        $this->assertSame(['نهار', 'إجازة سنوية', 'آخر ليل', 'راحة', 'إجازة الدورة'], array_column($schedule, 'label'));
+        $this->assertSame(['نهار', 'إجازة سنوية', 'آخر ليل', 'راحة', 'إجازة'], array_column($schedule, 'label'));
     }
 
     public function test_the_portal_does_not_show_a_schedule_that_was_never_approved(): void

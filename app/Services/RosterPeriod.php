@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\CoverAssignment;
 use App\Models\Roster;
 use App\Models\RosterVersion;
 use Illuminate\Support\Collection;
@@ -98,11 +99,51 @@ class RosterPeriod
             ->values();
     }
 
+    /**
+     * The rosters of other periods that some of these days are shown from and that were never approved. Approving this
+     * one does not approve them.
+     *
+     * @return Collection<int, Roster>
+     */
+    public function draftsOfOtherPeriods(): Collection
+    {
+        $shown = array_unique(array_merge(...array_values(app(RosterSelection::class)->period($this->roster))));
+
+        return Roster::query()
+            ->whereHas('versions', fn ($versions) => $versions->whereKey($shown))
+            ->whereDoesntHave('versions', fn ($versions) => $versions->where('status', RosterVersion::STATUS_APPROVED))
+            ->whereKeyNot($this->roster->samePeriod()->pluck('id')->all())
+            ->with('group')
+            ->orderBy('period_start')
+            ->get()
+            ->sortBy('group.name')
+            ->values();
+    }
+
     /** @return Collection<int, Roster> Every roster of the period that was never approved. */
     public function deletable(): Collection
     {
         return $this->roster->samePeriod()
             ->whereDoesntHave('versions', fn ($versions) => $versions->where('status', RosterVersion::STATUS_APPROVED))
             ->get();
+    }
+
+    /** Whether any group's roster of the period was approved, even if changes wait on top of it. */
+    public function wasApproved(): bool
+    {
+        return $this->roster->samePeriod()
+            ->whereHas('versions', fn ($versions) => $versions->where('status', RosterVersion::STATUS_APPROVED))
+            ->exists();
+    }
+
+    /** How many approved covers fall on the period. A roster made again does not bring them back. */
+    public function approvedCovers(): int
+    {
+        return CoverAssignment::query()
+            ->approved()
+            ->whereIn('work_group_id', $this->roster->samePeriod()->select('work_group_id'))
+            ->whereDate('work_date', '>=', $this->roster->period_start->toDateString())
+            ->whereDate('work_date', '<=', $this->roster->period_end->toDateString())
+            ->count();
     }
 }

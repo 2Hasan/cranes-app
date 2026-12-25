@@ -102,6 +102,7 @@ trait ApprovesRosterChanges
         $this->editing = $editing;
         $this->swapFirst = null;
         $this->lastSwap = null;
+        $this->notePicks = [];
         $this->dropUnchangedDrafts();
     }
 

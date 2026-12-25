@@ -38,7 +38,7 @@ class RosterGridTest extends TestCase
 
         $this->assertSame([$this->date(), $this->date(4)], [$grid['dates'][0], $grid['dates'][4]]);
         $this->assertSame(['أ', 'ب', 'ج', 'د', 'هـ'], array_column($grid['groups'], 'letter'));
-        $this->assertSame(['نهار', 'أول ليل', 'آخر ليل', 'راحة', 'إجازة الدورة'], array_column($grid['groups'][0]['summary'], 'label'));
+        $this->assertSame(['نهار', 'أول ليل', 'آخر ليل', 'راحة', 'إجازة'], array_column($grid['groups'][0]['summary'], 'label'));
         $this->assertSame(['موظف ب'], array_column($grid['groups'][1]['rows'], 'name'));
     }
 

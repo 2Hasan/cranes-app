@@ -2,12 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Models\Employee;
 use App\Models\Site;
 use App\Models\TireOwner;
 use App\Models\User;
 use App\Services\TireStock;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -34,7 +36,7 @@ class TireStockTest extends TestCase
         $stock->addIntake($traffic, $owner, 1500, Carbon::parse('2026-11-01'), null, $user);
         $transfer = $stock->transfer($traffic, $fursiya, $owner, 100, 'أحمد', Carbon::parse('2026-11-10 09:30'), null, $user);
 
-        $stock->recordReturn($transfer, 60, 10, 'سالم', Carbon::parse('2026-11-11 14:00'), $user);
+        $stock->recordReturn($transfer, 60, 10, $this->bringers(), Carbon::parse('2026-11-11 14:00'), $user);
 
         $this->assertSame(1460, $stock->balance($traffic, $owner));
         $this->assertSame(30, $stock->balance($fursiya, $owner));
@@ -47,9 +49,9 @@ class TireStockTest extends TestCase
         [$traffic, $fursiya, $owner, $user, $stock] = $this->makeSitesAndStock();
         $stock->addIntake($traffic, $owner, 1500, Carbon::parse('2026-11-01'), null, $user);
         $transfer = $stock->transfer($traffic, $fursiya, $owner, 100, 'أحمد', Carbon::parse('2026-11-10 09:30'), null, $user);
-        $stock->recordReturn($transfer, 60, 10, 'سالم', Carbon::parse('2026-11-11 14:00'), $user);
+        $stock->recordReturn($transfer, 60, 10, $this->bringers(), Carbon::parse('2026-11-11 14:00'), $user);
 
-        $stock->recordReturn($transfer, 30, 0, 'سالم', Carbon::parse('2026-11-12 08:00'), $user);
+        $stock->recordReturn($transfer, 30, 0, $this->bringers(), Carbon::parse('2026-11-12 08:00'), $user);
 
         $this->assertSame(0, $stock->balance($fursiya, $owner));
         $this->assertSame(1490, $stock->balance($traffic, $owner));
@@ -110,7 +112,7 @@ class TireStockTest extends TestCase
 
         $this->expectException(ValidationException::class);
 
-        $stock->recordReturn($transfer, 25, 0, 'سالم', now(), $user);
+        $stock->recordReturn($transfer, 25, 0, $this->bringers(), now(), $user);
     }
 
     public function test_a_transfer_cannot_go_to_the_same_site(): void
@@ -186,5 +188,11 @@ class TireStockTest extends TestCase
         $user = User::factory()->create();
 
         return [$traffic, $fursiya, $owner, $user, app(TireStock::class)];
+    }
+
+    /** @return Collection<int, Employee> */
+    private function bringers(): Collection
+    {
+        return Employee::factory()->count(1)->create();
     }
 }

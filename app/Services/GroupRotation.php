@@ -7,7 +7,6 @@ use App\Models\Pattern;
 use App\Models\PatternStep;
 use App\Models\PatternVersion;
 use App\Models\Roster;
-use App\Models\RosterEntry;
 use App\Models\RosterVersion;
 use App\Models\ShiftType;
 use App\Models\User;
@@ -90,8 +89,7 @@ class GroupRotation
         $options = [];
 
         foreach ($names as $index => $name) {
-            $title = RosterEntry::offTitle($name);
-            $options[$index + 1] = $counts[$name] > 1 ? $title.' ('.($index + 1).')' : $title;
+            $options[$index + 1] = $counts[$name] > 1 ? $name.' ('.($index + 1).')' : $name;
         }
 
         return $options;

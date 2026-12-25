@@ -37,6 +37,12 @@ class RewardRule extends Model
         ];
     }
 
+    /** A reward paid in days of leave, rather than a value that is only recorded. */
+    public function givesLeave(): bool
+    {
+        return $this->reward_type === self::TYPE_LEAVE_DAYS;
+    }
+
     /** @return BelongsTo<LeaveType, $this> */
     public function leaveType(): BelongsTo
     {

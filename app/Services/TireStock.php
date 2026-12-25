@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Employee;
 use App\Models\Site;
 use App\Models\TireDamage;
 use App\Models\TireIntake;
@@ -26,6 +27,8 @@ class TireStock
     public const STATUS_PARTIAL = 'partial';
 
     public const STATUS_PENDING = 'pending';
+
+    public function __construct(private TireReturnPoints $points) {}
 
     /**
      * Finds the owner by name, ignoring extra spaces, or creates it.
@@ -124,17 +127,25 @@ class TireStock
     }
 
     /**
+     * Records what came back from a transfer. It counts in the points of everyone who brought it back.
+     *
+     * @param  Collection<int, Employee>  $employees
+     *
      * @throws ValidationException
      */
     public function recordReturn(
         TireTransfer $transfer,
         int $returnedQuantity,
         int $damagedQuantity,
-        string $returnedBy,
+        Collection $employees,
         Carbon $returnedAt,
         User $by,
     ): TireReturn {
-        return DB::transaction(function () use ($transfer, $returnedQuantity, $damagedQuantity, $returnedBy, $returnedAt, $by): TireReturn {
+        return DB::transaction(function () use ($transfer, $returnedQuantity, $damagedQuantity, $employees, $returnedAt, $by): TireReturn {
+            if ($employees->isEmpty()) {
+                throw ValidationException::withMessages(['employee_ids' => 'اختر من رجعها.']);
+            }
+
             $outstanding = $this->outstanding($transfer);
             $total = $returnedQuantity + $damagedQuantity;
 
@@ -148,15 +159,26 @@ class TireStock
                 ]);
             }
 
-            return TireReturn::create([
+            $return = TireReturn::create([
                 'tire_transfer_id' => $transfer->getKey(),
                 'returned_quantity' => $returnedQuantity,
                 'damaged_quantity' => $damagedQuantity,
-                'returned_by' => $returnedBy,
+                'returned_by' => $this->namesOf($employees),
                 'returned_at' => $returnedAt,
                 'created_by' => $by->getKey(),
             ]);
+
+            $return->employees()->attach($employees->pluck('id')->all());
+            $this->points->record($return);
+
+            return $return;
         });
+    }
+
+    /** @param  Collection<int, Employee>  $employees */
+    private function namesOf(Collection $employees): string
+    {
+        return $employees->pluck('full_name')->sort()->implode('، ');
     }
 
     /**
@@ -406,17 +428,27 @@ class TireStock
     public function deleteTransfer(TireTransfer $transfer): void
     {
         $this->guard(function () use ($transfer): void {
-            $transfer->returns()->delete();
+            // One by one, so the points of each return are taken back with it.
+            $transfer->returns()->get()->each->delete();
             $transfer->delete();
         });
     }
 
     /**
+     * Changes a return, and moves its points when others brought it back. One recorded with a typed name keeps it until
+     * employees are chosen.
+     *
+     * @param  Collection<int, Employee>  $employees
+     *
      * @throws ValidationException
      */
-    public function updateReturn(TireReturn $return, int $returnedQuantity, int $damagedQuantity, string $returnedBy, Carbon $returnedAt): TireReturn
+    public function updateReturn(TireReturn $return, int $returnedQuantity, int $damagedQuantity, Collection $employees, Carbon $returnedAt): TireReturn
     {
-        return $this->guard(function () use ($return, $returnedQuantity, $damagedQuantity, $returnedBy, $returnedAt): TireReturn {
+        return $this->guard(function () use ($return, $returnedQuantity, $damagedQuantity, $employees, $returnedAt): TireReturn {
+            if ($employees->isEmpty() && $return->employees()->exists()) {
+                throw ValidationException::withMessages(['employee_ids' => 'اختر من رجعها.']);
+            }
+
             $total = $returnedQuantity + $damagedQuantity;
 
             if ($total <= 0) {
@@ -435,9 +467,15 @@ class TireStock
             $return->update([
                 'returned_quantity' => $returnedQuantity,
                 'damaged_quantity' => $damagedQuantity,
-                'returned_by' => $returnedBy,
+                'returned_by' => $employees->isEmpty() ? $return->returned_by : $this->namesOf($employees),
                 'returned_at' => $returnedAt,
             ]);
+
+            $changes = $return->employees()->sync($employees->pluck('id')->all());
+
+            if ($changes['attached'] !== [] || $changes['detached'] !== []) {
+                $this->points->follow($return, $changes['attached']);
+            }
 
             return $return;
         });

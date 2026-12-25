@@ -94,7 +94,7 @@ class EmployeeReport
             ],
             'days' => $entries->map(fn (RosterEntry $entry): array => [
                 'date' => $entry->work_date->toDateString(),
-                'shift' => $entry->shiftType?->name ?? RosterEntry::offTitle($entry->off_label ?: '—'),
+                'shift' => $entry->shiftType?->name ?? ($entry->off_label ?: '—'),
                 'status' => $entry->leaveTaken()?->leaveType->label() ?? self::statusLabel($entry->status),
             ])->values()->all(),
             'leaves' => $leaves->map(fn (LeaveRequest $leave): array => [

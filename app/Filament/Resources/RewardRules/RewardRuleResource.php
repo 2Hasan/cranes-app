@@ -13,6 +13,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\IconColumn;
@@ -38,6 +39,8 @@ class RewardRuleResource extends Resource
 
     public static function form(Schema $schema): Schema
     {
+        $givesLeave = fn (Get $get): bool => $get('reward_type') === RewardRule::TYPE_LEAVE_DAYS;
+
         return $schema->components([
             TextInput::make('name')->label('اسم المكافأة')->required()->maxLength(120),
             TextInput::make('points_required')
@@ -48,14 +51,27 @@ class RewardRuleResource extends Resource
                 ->helperText('القيمة يحددها المدير. لا يوجد مثال مثبّت في النظام.'),
             Select::make('reward_type')
                 ->label('نوع المكافأة')
-                ->options(['leave_days' => 'أيام إجازة إضافية', 'value' => 'قيمة مالية (تُسجَّل فقط)'])
-                ->default('leave_days')
+                ->options([RewardRule::TYPE_LEAVE_DAYS => 'أيام إجازة إضافية', RewardRule::TYPE_VALUE => 'قيمة مالية (تُسجَّل فقط)'])
+                ->default(RewardRule::TYPE_LEAVE_DAYS)
+                ->live()
                 ->required(),
-            TextInput::make('reward_days')->label('عدد أيام الإجازة')->numeric()->minValue(1),
-            TextInput::make('reward_value')->label('قيمة المكافأة')->numeric()->minValue(0),
+            TextInput::make('reward_days')
+                ->label('عدد أيام الإجازة')
+                ->integer()
+                ->minValue(1)
+                ->default(1)
+                ->visible($givesLeave)
+                ->required()
+                ->helperText('تُضاف إلى رصيد الموظف عند اعتماد المكافأة.'),
+            TextInput::make('reward_value')
+                ->label('قيمة المكافأة')
+                ->numeric()
+                ->minValue(0)
+                ->hidden($givesLeave),
             Select::make('leave_type_id')
                 ->label('رصيد الإجازة')
                 ->options(fn (): array => LeaveType::query()->where('has_balance', true)->pluck('name', 'id')->all())
+                ->visible($givesLeave)
                 ->helperText('فارغ يعني الإضافية.'),
             DatePicker::make('effective_from')->label('يسري من')->native(false),
             DatePicker::make('effective_to')->label('يسري حتى')->native(false),
@@ -70,7 +86,11 @@ class RewardRuleResource extends Resource
             ->columns([
                 TextColumn::make('name')->label('المكافأة')->weight('semibold'),
                 TextColumn::make('points_required')->label('النقاط')->numeric(),
-                TextColumn::make('reward_days')->label('أيام الإجازة')->placeholder('—'),
+                TextColumn::make('reward_days')
+                    ->label('أيام الإجازة')
+                    ->state(fn (RewardRule $record): int|string|null => $record->givesLeave() ? ($record->reward_days ?: 'غير محددة') : null)
+                    ->color(fn (int|string|null $state): ?string => is_string($state) ? 'danger' : null)
+                    ->placeholder('—'),
                 IconColumn::make('is_active')->label('مفعّلة')->boolean(),
             ])
             ->recordActions([

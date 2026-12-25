@@ -3,8 +3,6 @@
 namespace App\Services;
 
 use App\Models\Employee;
-use App\Models\LeaveRequest;
-use App\Models\LeaveType;
 use App\Models\PointClaim;
 use App\Models\RosterEntry;
 use Carbon\CarbonImmutable;
@@ -17,7 +15,7 @@ use Illuminate\Support\Collection;
 class EmployeePortal
 {
     public function __construct(
-        private LeaveLedger $ledger,
+        private LeaveStatement $leave,
         private PointsService $points,
         private Schedule $schedule,
         private RosterSelection $selection,
@@ -26,29 +24,16 @@ class EmployeePortal
     /**
      * @return array{
      *     schedule: list<array{date: string, weekday: string, label: string, kind: string, time: ?string, call_sign: ?string, cover: bool}>,
-     *     balances: array<string, int>,
-     *     leaves: Collection<int, LeaveRequest>,
+     *     leave: array<string, mixed>,
      *     points: array{balance: int, earned: int, redeemed: int},
      *     claims: Collection<int, PointClaim>
      * }
      */
     public function summary(Employee $employee, CarbonImmutable $today): array
     {
-        $balances = [];
-
-        foreach (LeaveType::query()->where('has_balance', true)->get() as $type) {
-            $balances[$type->name] = $this->ledger->balance($employee, $type);
-        }
-
         return [
             'schedule' => $this->schedule($employee, $today),
-            'balances' => $balances,
-            'leaves' => LeaveRequest::query()
-                ->where('employee_id', $employee->getKey())
-                ->with('leaveType')
-                ->latest('starts_on')
-                ->limit(10)
-                ->get(),
+            'leave' => $this->leave->build($employee, $today),
             'points' => [
                 'balance' => $this->points->balance($employee),
                 'earned' => $this->points->earned($employee),
@@ -85,7 +70,7 @@ class EmployeePortal
                 $days[] = [
                     'date' => $date,
                     'weekday' => $weekday,
-                    'label' => $entry->stateTitle(),
+                    'label' => $entry->stateLabel(),
                     'kind' => $entry->stateKey(),
                     'time' => $entry->isOnShift() ? $entry->starts_at->format('H:i').' – '.$entry->ends_at->format('H:i') : null,
                     'call_sign' => $entry->isOnShift() && $entry->callSign !== null ? SheetLayout::callSignLabel($entry->callSign->code) : null,

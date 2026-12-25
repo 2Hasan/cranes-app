@@ -5,6 +5,8 @@ namespace App\Filament\Resources\PointClaims;
 use App\Enums\AdminNavigation;
 use App\Filament\Resources\PointClaims\Pages\ManagePointClaims;
 use App\Models\PointClaim;
+use App\Services\ArabicCount;
+use App\Services\LeaveLedger;
 use App\Services\RewardService;
 use BackedEnum;
 use Filament\Actions\Action;
@@ -46,7 +48,7 @@ class PointClaimResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->query(PointClaim::query()->with(['employee', 'rule'])->latest('id'))
+            ->query(PointClaim::query()->with(['employee', 'rule', 'leaveCredit.leaveType'])->latest('id'))
             ->columns([
                 TextColumn::make('employee.full_name')->label('الموظف')->searchable(),
                 TextColumn::make('rule.name')->label('المكافأة'),
@@ -56,6 +58,15 @@ class PointClaimResource extends Resource
                     ->badge()
                     ->formatStateUsing(fn (string $state): string => PointClaim::statusLabel($state))
                     ->color(fn (string $state): string => PointClaim::statusColor($state)),
+                TextColumn::make('leave_credit')
+                    ->label('أُضيف إلى رصيد الإجازات')
+                    ->state(fn (PointClaim $record): ?string => match (true) {
+                        $record->leaveCredit !== null => ArabicCount::days($record->leaveCredit->amount).'، '.$record->leaveCredit->leaveType->name,
+                        $record->isMissingLeaveCredit() => 'لم يُضف إلى الرصيد',
+                        default => null,
+                    })
+                    ->color(fn (PointClaim $record): ?string => $record->isMissingLeaveCredit() ? 'danger' : null)
+                    ->placeholder('—'),
             ])
             ->filters([
                 SelectFilter::make('status')
@@ -83,6 +94,7 @@ class PointClaimResource extends Resource
                     ->visible(fn (PointClaim $record): bool => $record->status === PointClaim::STATUS_REQUESTED
                         && (auth()->user()?->can('rewards.approve') ?? false))
                     ->requiresConfirmation()
+                    ->modalDescription(fn (PointClaim $record): string => self::effect($record))
                     ->action(function (PointClaim $record): void {
                         try {
                             app(RewardService::class)->approve($record, auth()->user());
@@ -92,7 +104,25 @@ class PointClaimResource extends Resource
                             return;
                         }
 
-                        Notification::make()->title('تم اعتماد المكافأة وصرفها')->success()->send();
+                        Notification::make()->title('تم اعتماد المكافأة وصرفها')->body(self::credited($record))->success()->send();
+                    }),
+                Action::make('credit')
+                    ->label('إضافة إلى الرصيد')
+                    ->color('success')
+                    ->visible(fn (PointClaim $record): bool => $record->isMissingLeaveCredit()
+                        && (auth()->user()?->can('rewards.approve') ?? false))
+                    ->requiresConfirmation()
+                    ->modalDescription('اعتُمدت هذه المكافأة وخُصمت نقاطها، ولم تُضف أيامها إلى رصيد الإجازات. تُضاف الآن مرة واحدة، ولا يُخصم شيء من النقاط.')
+                    ->action(function (PointClaim $record): void {
+                        try {
+                            app(RewardService::class)->credit($record, auth()->user());
+                        } catch (ValidationException $exception) {
+                            Notification::make()->title('لم يُضف إلى الرصيد')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
+
+                            return;
+                        }
+
+                        Notification::make()->title('تمت الإضافة إلى الرصيد')->body(self::credited($record))->success()->send();
                     }),
                 Action::make('reject')
                     ->label('رفض')
@@ -115,6 +145,30 @@ class PointClaimResource extends Resource
                         Notification::make()->title('تم رفض الطلب')->success()->send();
                     }),
             ]);
+    }
+
+    /** What approving does, said before it is done. */
+    private static function effect(PointClaim $claim): string
+    {
+        $rule = $claim->rule;
+        $gain = match (true) {
+            ! $rule->givesLeave() => 'المكافأة قيمة مالية تُسجَّل فقط، ولا تُضاف أيام إلى رصيد الإجازات.',
+            (int) $rule->reward_days < 1 => 'لا يمكن اعتمادها الآن: اكتب عدد أيام الإجازة في «قواعد المكافآت» أولاً.',
+            default => 'يُضاف إلى رصيد «'.app(RewardService::class)->leaveTypeOf($rule)->label().'»: '.ArabicCount::days((int) $rule->reward_days).'.',
+        };
+
+        return "{$claim->employee->full_name}، يُخصم من النقاط: {$claim->points_snapshot}. {$gain}";
+    }
+
+    /** What the reward added and what the balance is now, or nothing when it adds no leave. */
+    private static function credited(PointClaim $claim): ?string
+    {
+        $credit = $claim->refresh()->leaveCredit;
+
+        return $credit === null
+            ? null
+            : 'أُضيف إلى رصيد «'.$credit->leaveType->label().'»: '.ArabicCount::days($credit->amount)
+                .'. الرصيد الآن: '.ArabicCount::days(app(LeaveLedger::class)->balance($claim->employee, $credit->leaveType)).'.';
     }
 
     public static function getPages(): array
