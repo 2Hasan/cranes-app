@@ -19,6 +19,7 @@ use App\Services\LeaveLedger;
 use App\Services\LeaveRequests;
 use App\Services\PatternAssignments;
 use App\Services\RosterGenerator;
+use App\Services\WorkforceSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
@@ -108,6 +109,31 @@ class LeaveTest extends TestCase
         $ledger->accrueAnnual($this->employee, $this->annual, 2028);
 
         $this->assertSame(55, $ledger->balance($this->employee, $this->annual));
+    }
+
+    public function test_a_cap_in_the_settings_drops_what_is_above_it_once(): void
+    {
+        app(WorkforceSettings::class)->save(['leave_carry_over_max_days' => 10]);
+        $ledger = app(LeaveLedger::class);
+
+        $ledger->accrueAnnual($this->employee, $this->annual, 2027);
+        $ledger->accrueAnnual($this->employee, $this->annual, 2028);
+        $ledger->accrueAnnual($this->employee, $this->annual, 2028);
+
+        $this->assertSame(40, $ledger->balance($this->employee, $this->annual));
+        $this->assertDatabaseHas('leave_ledger_entries', ['kind' => 'expiry', 'amount' => -20]);
+    }
+
+    public function test_a_balance_under_the_cap_is_left_as_it_is(): void
+    {
+        app(WorkforceSettings::class)->save(['leave_carry_over_max_days' => 30]);
+        $ledger = app(LeaveLedger::class);
+
+        $ledger->accrueAnnual($this->employee, $this->annual, 2027);
+        $ledger->accrueAnnual($this->employee, $this->annual, 2028);
+
+        $this->assertSame(60, $ledger->balance($this->employee, $this->annual));
+        $this->assertDatabaseMissing('leave_ledger_entries', ['kind' => 'expiry']);
     }
 
     public function test_the_yearly_command_credits_the_current_year_and_is_safe_to_rerun(): void

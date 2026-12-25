@@ -18,6 +18,8 @@ class WorkforceSettings
         'max_consecutive_days' => 6,
         'leave_year_start' => '01-01',
         'annual_leave_days' => 30,
+        // 0 is no cap. Not the older leave_carry_over_cap_days, whose saved 10 would still drop balances.
+        'leave_carry_over_max_days' => 0,
         'default_concurrent_leave_limit' => 2,
         'reward_near_threshold_percent' => 80,
         'call_sign_mode' => 'per_employee',

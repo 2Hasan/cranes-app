@@ -71,6 +71,12 @@ class WorkforceSettingsPage extends Page
                         ->helperText('الشهر ثم اليوم، مثل 01-01 لأول يناير.')
                         ->regex('/^\d{2}-\d{2}$/')
                         ->required(),
+                    TextInput::make('leave_carry_over_max_days')
+                        ->label('أقصى رصيد يُرحَّل إلى السنة التالية (أيام)')
+                        ->helperText('0 يعني أن الرصيد يُرحَّل كاملاً ولا يُحذف منه شيء.')
+                        ->numeric()
+                        ->minValue(0)
+                        ->required(),
                     TextInput::make('default_concurrent_leave_limit')
                         ->label('الحد الافتراضي للإجازات المتزامنة في المجموعة')
                         ->numeric()

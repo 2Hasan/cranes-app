@@ -20,7 +20,6 @@ class LeaveLedgerEntry extends Model
 
     public const KIND_REWARD_CREDIT = 'reward_credit';
 
-    /** No longer posted: entries made while the balance carried over had a cap. */
     public const KIND_EXPIRY = 'expiry';
 
     public $timestamps = false;
