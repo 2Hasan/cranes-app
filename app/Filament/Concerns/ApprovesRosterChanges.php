@@ -39,6 +39,7 @@ trait ApprovesRosterChanges
             ->modalContent(fn (): View => view('filament.rosters.approval', [
                 ...$this->checked($this->drafts()),
                 'changes' => app(RosterChanges::class)->describe($this->waitingChanges()),
+                'signs' => app(RosterChanges::class)->signs($this->waitingChanges()),
                 'isFirst' => $this->isFirstApproval(),
             ]))
             ->modalSubmitActionLabel('اعتماد')

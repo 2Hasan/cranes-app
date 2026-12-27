@@ -48,7 +48,11 @@ class PointsTaskResource extends Resource
                 ->helperText('التغيير يسري على العمليات المستقبلية فقط. الإضافات السابقة تحفظ قيمتها الأصلية.'),
             Select::make('source')
                 ->label('المصدر')
-                ->options(['manual' => 'يدوي (يسجله المشرف)', 'tire_return' => 'استرجاع مطاط (تلقائي)'])
+                ->options([
+                    PointsTask::SOURCE_MANUAL => 'يدوي (يسجله المشرف)',
+                    PointsTask::SOURCE_TIRE_RETURN => 'استرجاع مطاط (تلقائي)',
+                    PointsTask::SOURCE_TIRE_TRANSFER => 'نقل مطاط (تلقائي)',
+                ])
                 ->default('manual')
                 ->required(),
             Toggle::make('approves_automatically')->label('يُعتمد تلقائياً دون مراجعة'),
@@ -65,7 +69,7 @@ class PointsTaskResource extends Resource
                 TextColumn::make('points')->label('النقاط')->numeric(),
                 TextColumn::make('source')
                     ->label('المصدر')
-                    ->formatStateUsing(fn (string $state): string => $state === 'tire_return' ? 'تلقائي (مطاط)' : 'يدوي'),
+                    ->formatStateUsing(fn (string $state): string => $state === PointsTask::SOURCE_MANUAL ? 'يدوي' : 'تلقائي (مطاط)'),
                 IconColumn::make('approves_automatically')->label('تلقائي')->boolean(),
                 IconColumn::make('is_active')->label('مفعّلة')->boolean(),
             ])

@@ -31,6 +31,17 @@ class ArabicCount
         };
     }
 
+    /** After «في» or another preposition: «نوبة واحدة», «نوبتين», «3 نوبات», «20 نوبة». */
+    public static function shifts(int $shifts): string
+    {
+        return match (true) {
+            $shifts === 1 => 'نوبة واحدة',
+            $shifts === 2 => 'نوبتين',
+            self::isFew($shifts) => $shifts.' نوبات',
+            default => $shifts.' نوبة',
+        };
+    }
+
     /** Three to ten, on its own or past a hundred: the counted word is plural. */
     private static function isFew(int $count): bool
     {

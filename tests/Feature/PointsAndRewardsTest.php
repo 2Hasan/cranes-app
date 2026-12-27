@@ -18,7 +18,7 @@ use App\Services\LeaveLedger;
 use App\Services\PointsDashboard;
 use App\Services\PointsService;
 use App\Services\RewardService;
-use App\Services\TireReturnPoints;
+use App\Services\TirePoints;
 use App\Services\TireStock;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -57,7 +57,7 @@ class PointsAndRewardsTest extends TestCase
         $owner = TireOwner::query()->firstOrCreate(['name' => 'ملكنا']);
 
         $stock->addIntake($traffic, $owner, 100, Carbon::parse('2027-01-01'), null, $by);
-        $transfer = $stock->transfer($traffic, $fursiya, $owner, 20, 'أحمد', Carbon::parse('2027-01-02 09:00'), null, $by);
+        $transfer = $stock->transfer($traffic, $fursiya, $owner, 20, collect([$this->employee]), Carbon::parse('2027-01-02 09:00'), null, $by);
         $return = TireReturn::query()->create([
             'tire_transfer_id' => $transfer->getKey(),
             'returned_quantity' => 10,
@@ -66,7 +66,7 @@ class PointsAndRewardsTest extends TestCase
             'returned_at' => '2027-01-03 14:00:00',
             'created_by' => $by->getKey(),
         ]);
-        app(TireReturnPoints::class)->record($return);
+        app(TirePoints::class)->record($return);
 
         return $return;
     }
@@ -100,9 +100,9 @@ class PointsAndRewardsTest extends TestCase
     {
         $return = $this->tireReturn($this->recorder);
 
-        app(TireReturnPoints::class)->record($return);
-        Artisan::call('points:sync-tire-returns');
-        Artisan::call('points:sync-tire-returns');
+        app(TirePoints::class)->record($return);
+        Artisan::call('points:sync-tires');
+        Artisan::call('points:sync-tires');
 
         $this->assertSame(1, PointsLedgerEntry::query()->where('idempotency_key', 'tire_return:'.$return->getKey())->count());
     }
@@ -137,7 +137,7 @@ class PointsAndRewardsTest extends TestCase
         $this->assertDatabaseMissing('points_ledger_entries', ['idempotency_key' => 'tire_return:'.$return->getKey()]);
 
         $this->tireTask->update(['points' => 2]);
-        app(TireReturnPoints::class)->syncAll();
+        app(TirePoints::class)->syncAll();
 
         $this->assertDatabaseHas('points_ledger_entries', ['idempotency_key' => 'tire_return:'.$return->getKey(), 'points' => 2]);
     }
@@ -148,7 +148,7 @@ class PointsAndRewardsTest extends TestCase
         $return = $this->tireReturn($stranger);
         $unmatched = PointsUnmatched::query()->where('source_id', $return->getKey())->firstOrFail();
 
-        app(TireReturnPoints::class)->assign($unmatched, $this->employee, $this->recorder);
+        app(TirePoints::class)->assign($unmatched, $this->employee, $this->recorder);
 
         $unmatched->refresh();
         $this->assertSame(PointsUnmatched::STATUS_RESOLVED, $unmatched->status);
@@ -156,7 +156,7 @@ class PointsAndRewardsTest extends TestCase
 
         $this->expectException(ValidationException::class);
 
-        app(TireReturnPoints::class)->assign($unmatched, $this->employee, $this->recorder);
+        app(TirePoints::class)->assign($unmatched, $this->employee, $this->recorder);
     }
 
     public function test_a_rejected_unmatched_return_cannot_be_assigned_later(): void
@@ -165,11 +165,11 @@ class PointsAndRewardsTest extends TestCase
         $return = $this->tireReturn($stranger);
         $unmatched = PointsUnmatched::query()->where('source_id', $return->getKey())->firstOrFail();
 
-        app(TireReturnPoints::class)->reject($unmatched, $this->recorder, 'مكرر');
+        app(TirePoints::class)->reject($unmatched, $this->recorder, 'مكرر');
 
         $this->expectException(ValidationException::class);
 
-        app(TireReturnPoints::class)->assign($unmatched->refresh(), $this->employee, $this->recorder);
+        app(TirePoints::class)->assign($unmatched->refresh(), $this->employee, $this->recorder);
     }
 
     public function test_the_ledger_cannot_be_edited_or_deleted(): void

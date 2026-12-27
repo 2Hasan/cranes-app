@@ -7,6 +7,7 @@ use App\Models\PointsLedgerEntry;
 use App\Models\PointsTask;
 use App\Models\PointsUnmatched;
 use App\Models\TireReturn;
+use App\Models\TireTransfer;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -15,60 +16,56 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Turns tire returns into points for each employee who brought the tires back. A return recorded when the name was typed
- * has no employees on it, so it goes to the one linked to the account that recorded it.
+ * Turns tire transfers and returns into points for each employee who took the tires or brought them back. One recorded
+ * when the name was typed has no employees on it: a return goes to the one linked to the account that recorded it, and
+ * a transfer earns nothing until employees are chosen.
  */
-class TireReturnPoints
+class TirePoints
 {
-    private const SOURCE_TYPE = 'tire_return';
-
     public function __construct(private PointsService $points) {}
 
-    public static function keyFor(int $returnId): string
+    /** Credits a movement to those it has earned nothing for yet, so running it again changes nothing. */
+    public function record(TireTransfer|TireReturn $movement): void
     {
-        return 'tire_return:'.$returnId;
-    }
-
-    /** Credits a return to those it has earned nothing for yet, so running it again changes nothing. */
-    public function record(TireReturn $return): void
-    {
-        $task = $this->task();
+        $task = $this->task($this->source($movement));
 
         if ($task === null) {
             return;
         }
 
-        $employees = $return->employees()->get();
+        $employees = $movement->employees()->get();
 
         if ($employees->isEmpty()) {
-            $this->recordForRecorder($return, $task);
+            if ($movement instanceof TireReturn) {
+                $this->recordForRecorder($movement, $task);
+            }
 
             return;
         }
 
-        $earned = $this->earnings($return)->pluck('employee_id');
+        $earned = $this->earnings($movement)->pluck('employee_id');
 
         foreach ($employees->whereNotIn('id', $earned) as $employee) {
-            $this->earn($return, $employee, $task);
+            $this->earn($movement, $employee, $task);
         }
     }
 
     /**
-     * Moves the points after an edit changed who brought the tires back: those no longer on the return give theirs back,
-     * and those added get them. Whoever stays keeps what they have, points a supervisor refused included.
+     * Moves the points after an edit changed who took the tires or brought them back: those no longer on it give theirs
+     * back, and those added get them. Whoever stays keeps what they have, points a supervisor refused included.
      *
      * @param  list<int>  $added
      */
-    public function follow(TireReturn $return, array $added): void
+    public function follow(TireTransfer|TireReturn $movement, array $added): void
     {
         $by = auth()->user() ?? $this->systemUser();
-        $employees = $return->employees()->get();
+        $employees = $movement->employees()->get();
 
-        $this->takeBack($return, $by, 'تغيّر من رجّع المطاط', $employees->modelKeys());
+        $this->takeBack($movement, $by, $movement instanceof TireReturn ? 'تغيّر من رجّع المطاط' : 'تغيّر من أخذ المطاط', $employees->modelKeys());
 
         PointsUnmatched::query()
-            ->where('source_type', self::SOURCE_TYPE)
-            ->where('source_id', $return->getKey())
+            ->where('source_type', $this->source($movement))
+            ->where('source_id', $movement->getKey())
             ->where('status', PointsUnmatched::STATUS_OPEN)
             ->update([
                 'status' => PointsUnmatched::STATUS_RESOLVED,
@@ -77,32 +74,43 @@ class TireReturnPoints
                 'resolved_at' => now(),
             ]);
 
-        $task = $this->task();
-        $standing = $this->standing($return)->pluck('employee_id');
+        $task = $this->task($this->source($movement));
+        $standing = $this->standing($movement)->pluck('employee_id');
 
         foreach ($task === null ? [] : $employees->whereIn('id', $added)->whereNotIn('id', $standing) as $employee) {
-            $this->earn($return, $employee, $task);
+            $this->earn($movement, $employee, $task);
         }
     }
 
-    private function task(): ?PointsTask
+    /** Which task the movement counts for. Its points entries carry the same name. */
+    private function source(TireTransfer|TireReturn $movement): string
     {
-        return PointsTask::query()->where('source', PointsTask::SOURCE_TIRE_RETURN)->where('is_active', true)->first();
+        return $movement instanceof TireReturn ? PointsTask::SOURCE_TIRE_RETURN : PointsTask::SOURCE_TIRE_TRANSFER;
     }
 
-    /** @return Builder<PointsLedgerEntry> Everything the return ever earned, for anyone. */
-    private function earnings(TireReturn $return): Builder
+    private function keyFor(string $source, int $id): string
+    {
+        return $source.':'.$id;
+    }
+
+    private function task(string $source): ?PointsTask
+    {
+        return PointsTask::query()->where('source', $source)->where('is_active', true)->first();
+    }
+
+    /** @return Builder<PointsLedgerEntry> Everything the movement ever earned, for anyone. */
+    private function earnings(TireTransfer|TireReturn $movement): Builder
     {
         return PointsLedgerEntry::query()
-            ->where('source_type', self::SOURCE_TYPE)
-            ->where('source_id', $return->getKey())
+            ->where('source_type', $this->source($movement))
+            ->where('source_id', $movement->getKey())
             ->where('kind', PointsLedgerEntry::KIND_EARN);
     }
 
-    /** @return Collection<int, PointsLedgerEntry> What the return earned and was neither refused nor taken back. */
-    private function standing(TireReturn $return): Collection
+    /** @return Collection<int, PointsLedgerEntry> What the movement earned and was neither refused nor taken back. */
+    private function standing(TireTransfer|TireReturn $movement): Collection
     {
-        $earnings = $this->earnings($return)->where('status', '!=', PointsLedgerEntry::STATUS_REJECTED)->get();
+        $earnings = $this->earnings($movement)->where('status', '!=', PointsLedgerEntry::STATUS_REJECTED)->get();
         $reversed = PointsLedgerEntry::query()
             ->whereIn('idempotency_key', $earnings->map(fn (PointsLedgerEntry $earning): string => 'reverse:'.$earning->idempotency_key))
             ->pluck('idempotency_key');
@@ -111,35 +119,36 @@ class TireReturnPoints
     }
 
     /** @param  list<int>  $except  The employees who keep theirs. */
-    private function takeBack(TireReturn $return, User $by, string $reason, array $except = []): void
+    private function takeBack(TireTransfer|TireReturn $movement, User $by, string $reason, array $except = []): void
     {
-        foreach ($this->standing($return)->whereNotIn('employee_id', $except) as $earning) {
+        foreach ($this->standing($movement)->whereNotIn('employee_id', $except) as $earning) {
             $this->points->reverseEarn($earning->idempotency_key, $by, $reason);
         }
     }
 
     /**
-     * A task worth zero earns nothing. The return stays out of the ledger until the manager sets a value, and the daily
-     * sync then credits it. Someone put back on a return after leaving it earns under a key of its own, because the
+     * A task worth zero earns nothing. The movement stays out of the ledger until the manager sets a value, and the
+     * daily sync then credits it. Someone put back on it after leaving it earns under a key of its own, because the
      * first one was taken back.
      */
-    private function earn(TireReturn $return, Employee $employee, PointsTask $task): void
+    private function earn(TireTransfer|TireReturn $movement, Employee $employee, PointsTask $task): void
     {
         if ((int) $task->points === 0) {
             return;
         }
 
-        $before = $this->earnings($return)->where('employee_id', $employee->getKey())->count();
+        $source = $this->source($movement);
+        $before = $this->earnings($movement)->where('employee_id', $employee->getKey())->count();
 
         $this->points->earn(
             employee: $employee,
             task: $task,
-            operationDate: CarbonImmutable::parse($return->returned_at),
-            key: self::keyFor($return->getKey()).':'.$employee->getKey().($before === 0 ? '' : ':'.$before),
-            sourceType: self::SOURCE_TYPE,
-            sourceId: $return->getKey(),
-            reference: 'استرجاع مطاط #'.$return->getKey(),
-            by: User::query()->find($return->created_by),
+            operationDate: CarbonImmutable::parse($movement instanceof TireReturn ? $movement->returned_at : $movement->moved_at),
+            key: $this->keyFor($source, $movement->getKey()).':'.$employee->getKey().($before === 0 ? '' : ':'.$before),
+            sourceType: $source,
+            sourceId: $movement->getKey(),
+            reference: ($movement instanceof TireReturn ? 'استرجاع مطاط #' : 'نقل مطاط #').$movement->getKey(),
+            by: User::query()->find($movement->created_by),
         );
     }
 
@@ -154,7 +163,7 @@ class TireReturnPoints
 
         if ($employee === null) {
             PointsUnmatched::query()->firstOrCreate(
-                ['source_type' => self::SOURCE_TYPE, 'source_id' => $return->getKey()],
+                ['source_type' => PointsTask::SOURCE_TIRE_RETURN, 'source_id' => $return->getKey()],
                 [
                     'recorded_by' => $return->created_by,
                     'operation_date' => $day->toDateString(),
@@ -176,8 +185,8 @@ class TireReturnPoints
             employee: $employee,
             task: $task,
             operationDate: $day,
-            key: self::keyFor($return->getKey()),
-            sourceType: self::SOURCE_TYPE,
+            key: $this->keyFor(PointsTask::SOURCE_TIRE_RETURN, $return->getKey()),
+            sourceType: PointsTask::SOURCE_TIRE_RETURN,
             sourceId: $return->getKey(),
             reference: 'استرجاع مطاط #'.$return->getKey(),
             by: $recorder,
@@ -194,7 +203,7 @@ class TireReturnPoints
             throw ValidationException::withMessages(['status' => 'هذا السجل ليس مفتوحاً.']);
         }
 
-        $task = $this->task();
+        $task = $this->task(PointsTask::SOURCE_TIRE_RETURN);
 
         if ($task === null || (int) $task->points === 0) {
             throw ValidationException::withMessages(['points' => 'حدد قيمة نقاط مهمة استرجاع المطاط أولاً.']);
@@ -205,8 +214,8 @@ class TireReturnPoints
                 employee: $employee,
                 task: $task,
                 operationDate: CarbonImmutable::parse($unmatched->operation_date),
-                key: self::keyFor($unmatched->source_id),
-                sourceType: self::SOURCE_TYPE,
+                key: $this->keyFor(PointsTask::SOURCE_TIRE_RETURN, $unmatched->source_id),
+                sourceType: PointsTask::SOURCE_TIRE_RETURN,
                 sourceId: $unmatched->source_id,
                 reference: $unmatched->reference,
                 by: $by,
@@ -239,33 +248,36 @@ class TireReturnPoints
         ]);
     }
 
-    /** A deleted return takes its points back. The user who deleted it is recorded as the reverser. */
-    public function forget(TireReturn $return, ?User $by = null): void
+    /** A deleted movement takes its points back. The user who deleted it is recorded as the reverser. */
+    public function forget(TireTransfer|TireReturn $movement, ?User $by = null): void
     {
         $by ??= auth()->user() ?? $this->systemUser();
 
-        $this->takeBack($return, $by, 'حذف عملية الاسترجاع');
+        $this->takeBack($movement, $by, $movement instanceof TireReturn ? 'حذف عملية الاسترجاع' : 'حذف عملية النقل');
 
         PointsUnmatched::query()
-            ->where('source_type', self::SOURCE_TYPE)
-            ->where('source_id', $return->getKey())
+            ->where('source_type', $this->source($movement))
+            ->where('source_id', $movement->getKey())
             ->where('status', PointsUnmatched::STATUS_OPEN)
             ->update(['status' => PointsUnmatched::STATUS_REJECTED]);
     }
 
     /**
-     * Safety net: records every return again. Keys make the rerun harmless. Returns how many were processed.
+     * Safety net: records every return again, and every transfer with employees on it. Keys make the rerun harmless.
+     * Returns how many were processed.
      */
     public function syncAll(): int
     {
         $count = 0;
 
-        TireReturn::query()->orderBy('id')->chunkById(200, function ($returns) use (&$count): void {
-            foreach ($returns as $return) {
-                $this->record($return);
-                $count++;
-            }
-        });
+        foreach ([TireReturn::query(), TireTransfer::query()->whereHas('employees')] as $movements) {
+            $movements->orderBy('id')->chunkById(200, function (Collection $chunk) use (&$count): void {
+                foreach ($chunk as $movement) {
+                    $this->record($movement);
+                    $count++;
+                }
+            });
+        }
 
         return $count;
     }

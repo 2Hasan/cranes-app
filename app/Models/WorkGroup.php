@@ -38,6 +38,12 @@ class WorkGroup extends Model
         return trim(str_replace('المجموعة', '', $this->name));
     }
 
+    /** @return HasMany<GroupPattern, $this> */
+    public function patterns(): HasMany
+    {
+        return $this->hasMany(GroupPattern::class);
+    }
+
     /** @return HasMany<EmployeeGroupAssignment, $this> */
     public function assignments(): HasMany
     {

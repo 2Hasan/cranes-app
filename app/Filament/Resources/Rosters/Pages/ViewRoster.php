@@ -7,6 +7,7 @@ use App\Exports\RosterExport;
 use App\Filament\Concerns\ApprovesRosterChanges;
 use App\Filament\Concerns\EditsRosterEntries;
 use App\Filament\Concerns\WritesDayNotes;
+use App\Filament\Resources\CallSigns\CallSignResource;
 use App\Filament\Resources\Rosters\RosterResource;
 use App\Filament\Resources\WorkGroups\WorkGroupResource;
 use App\Models\CallSign;
@@ -16,7 +17,6 @@ use App\Models\EmployeeGroupAssignment;
 use App\Models\Roster;
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
-use App\Services\AuditLogger;
 use App\Services\CallSigns;
 use App\Services\DailySheet;
 use App\Services\GroupMembership;
@@ -143,9 +143,9 @@ class ViewRoster extends ViewRecord
     /**
      * Why someone may be missing from the roster: active groups that are not on it on some of its days, people who join a
      * group after its first day, and shift staff in no group. Also the groups shown from a draft of another period,
-     * which an approval here leaves out.
+     * which an approval here leaves out, and who is left without a call sign.
      *
-     * @return array{late: list<string>, groups: list<string>, elsewhere: list<array{group: string, period: string, url: string}>, ungrouped: int}
+     * @return array{late: list<string>, groups: list<string>, elsewhere: list<array{group: string, period: string, url: string}>, ungrouped: int, unsigned: list<string>}
      */
     public function missing(): array
     {
@@ -173,12 +173,18 @@ class ViewRoster extends ViewRecord
                     ->whereNull('ends_on')
                     ->orWhereDate('ends_on', '>=', now()->toDateString()))
                 ->count(),
+            'unsigned' => app(CallSigns::class)->withoutSign($this->period()->versions()),
         ];
     }
 
     public function groupsUrl(): ?string
     {
         return WorkGroupResource::canViewAny() ? WorkGroupResource::getUrl('index') : null;
+    }
+
+    public function callSignsUrl(): ?string
+    {
+        return CallSignResource::canViewAny() ? CallSignResource::getUrl('index') : null;
     }
 
     /** @return array<string, mixed> The whole period, a line for each person. */
@@ -270,9 +276,10 @@ class ViewRoster extends ViewRecord
                 Action::make('callSigns')
                     ->label('توزيع النداءات من جديد')
                     ->icon('heroicon-o-signal')
-                    ->visible(fn (): bool => self::canManage() && $this->drafts()->isNotEmpty())
+                    ->visible(fn (): bool => self::canManage() && $this->status() !== RosterPeriod::EMPTY)
                     ->requiresConfirmation()
-                    ->modalDescription('تُوزَّع أسماء النداء من جديد على ما لم يُعتمد. أي نداء غيّرته يدوياً فيه يُستبدل.')
+                    ->modalDescription(fn (): string => 'يأخذ كل موظف في النوبة نداءً لا يتكرر، ومن له نداء مثبّت يبقى نداؤه. أي نداء غيّرته يدوياً يُستبدل.'
+                        .($this->period()->wasApproved() ? ' تتغير النوبات القادمة فقط، وتنتظر اعتمادك.' : ''))
                     ->modalSubmitActionLabel('توزيع')
                     ->action(fn () => $this->planCallSigns()),
                 Action::make('findings')
@@ -295,6 +302,7 @@ class ViewRoster extends ViewRecord
                     ->modalCancelActionLabel('إغلاق')
                     ->modalContent(fn (): View => view('filament.rosters.changes', [
                         'changes' => app(RosterChanges::class)->describe($this->period()->versions()),
+                        'signs' => app(RosterChanges::class)->signs($this->period()->versions()),
                     ])),
                 ActionGroup::make([
                     Action::make('pdf')
@@ -400,12 +408,25 @@ class ViewRoster extends ViewRecord
             return;
         }
 
-        foreach ($this->drafts() as $draft) {
-            app(CallSigns::class)->plan($draft);
-            app(AuditLogger::class)->record(action: 'call_sign.replan', subject: $draft);
-        }
+        DB::transaction(function (): void {
+            app(CallSigns::class)->replan($this->period()->versions()->map(
+                fn (RosterVersion $version): RosterVersion => app(RosterVersioner::class)->newDraft($version->roster, auth()->user(), 'توزيع النداءات من جديد'),
+            ));
+        });
 
-        Notification::make()->title('تم توزيع النداءات')->success()->send();
+        $this->dropUnchangedDrafts();
+
+        $unsigned = app(CallSigns::class)->withoutSign($this->period()->versions());
+
+        Notification::make()
+            ->title($this->status() === RosterPeriod::APPROVED ? 'النداءات موزّعة من قبل، ولم يتغير شيء' : 'تم توزيع النداءات')
+            ->body(match (true) {
+                $unsigned !== [] => 'النداءات أقل من موظفي النوبة، فبقي بلا نداء: '.implode('، ', $unsigned).'.',
+                $this->status() === RosterPeriod::PENDING => 'اعتمد التعديلات لتظهر في جدول المشاركة.',
+                default => null,
+            })
+            ->status($unsigned === [] ? 'success' : 'warning')
+            ->send();
     }
 
     private function deleteDraft(): void

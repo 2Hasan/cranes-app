@@ -205,7 +205,7 @@ class CoverAndTransferOnRosterTest extends TestCase
 
         $this->transfer('موظف جديد', 'أ', 1);
 
-        $this->assertSame([1 => 'first_night', 2 => 'last_night', 3 => 'راحة', 4 => 'إجازة'], $this->days('أ', 'موظف جديد'));
+        $this->assertSame([1 => 'first_night', 2 => 'last_night', 3 => 'راحة', 4 => 'إجازة شفت'], $this->days('أ', 'موظف جديد'));
     }
 
     public function test_the_day_of_an_entry_is_stored_once_per_person(): void

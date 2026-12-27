@@ -9,6 +9,7 @@ use App\Models\RosterVersion;
 use App\Models\ShiftType;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -142,6 +143,11 @@ class RosterEditor
                 $entries[$snapshot['id']]->fill(Arr::except($snapshot, 'id'))->save();
             }
         });
+
+        // Someone left without a sign may have been given one of these in the meantime.
+        foreach ($entries as $entry) {
+            $this->callSigns->avoidClash($entry->refresh(), keeps: true);
+        }
     }
 
     /**
@@ -159,6 +165,8 @@ class RosterEditor
         }
 
         return DB::transaction(function () use ($versions, $employeeIds, $reason, $action, $change): mixed {
+            $shifts = $versions->map(fn (RosterVersion $version): Collection => $this->callSigns->shiftsOn($version));
+
             $result = $change();
 
             $employeeEntries = RosterEntry::query()
@@ -186,9 +194,8 @@ class RosterEditor
                 ]);
             }
 
-            foreach ($versions as $version) {
-                // Someone moved from rest onto a shift has no sign yet.
-                $this->callSigns->plan($version, onlyMissing: true);
+            foreach ($versions as $index => $version) {
+                $this->callSigns->planChanged($version, $shifts[$index]);
 
                 if ($findings !== []) {
                     $this->audit->record(

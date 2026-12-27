@@ -7,6 +7,7 @@ use App\Models\Roster;
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
 use App\Models\User;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -17,7 +18,7 @@ class RosterVersioner
 {
     private const CHUNK_SIZE = 500;
 
-    /** Starts the state diff() gives a day off under its own name, such as the pattern's «إجازة». */
+    /** Starts the state diff() gives a day off under its own name, such as the cycle's «إجازة شفت». */
     private const NAMED_OFF = 'off:named:';
 
     public function __construct(private AuditLogger $audit) {}
@@ -93,8 +94,7 @@ class RosterVersioner
             }
 
             if (! $latest->isApproved() && $affects($latest)) {
-                $change($latest);
-                app(CallSigns::class)->plan($latest, onlyMissing: true);
+                $this->change($latest, $change);
             }
 
             if ($published === null || ! $affects($published)) {
@@ -109,8 +109,7 @@ class RosterVersioner
             }
 
             $version = $this->copy($published, $number, $by, $reason);
-            $change($version);
-            app(CallSigns::class)->plan($version, onlyMissing: true);
+            $this->change($version, $change);
 
             $version->update([
                 'status' => RosterVersion::STATUS_APPROVED,
@@ -125,6 +124,15 @@ class RosterVersioner
                 reason: $reason,
             );
         });
+    }
+
+    /** @param  callable(RosterVersion): mixed  $change */
+    private function change(RosterVersion $draft, callable $change): void
+    {
+        $signs = app(CallSigns::class);
+        $before = $signs->shiftsOn($draft);
+        $change($draft);
+        $signs->planChanged($draft, $before);
     }
 
     /** A draft with every entry of a version, call signs included. */
@@ -191,8 +199,8 @@ class RosterVersioner
     }
 
     /**
-     * Removes a draft that ended up the same as the published version it was started from. A draft whose shifts already
-     * count as worked is kept.
+     * Removes a draft that ended up the same as the published version it was started from, call signs included. A draft
+     * whose shifts already count as worked is kept.
      */
     public function discardUnchanged(RosterVersion $draft): void
     {
@@ -201,7 +209,8 @@ class RosterVersioner
             ->orderByDesc('version_no')
             ->first();
 
-        if ($draft->isApproved() || $published === null || $this->diff($published, $draft) !== [] || $draft->entries()->whereHas('usage')->exists()) {
+        if ($draft->isApproved() || $published === null || $this->diff($published, $draft) !== []
+            || $this->changedSigns($published, $draft) > 0 || $draft->entries()->whereHas('usage')->exists()) {
             return;
         }
 
@@ -357,5 +366,21 @@ class RosterVersioner
         usort($changes, fn (array $a, array $b): int => [$a['date'], $a['employee_id']] <=> [$b['date'], $b['employee_id']]);
 
         return $changes;
+    }
+
+    /** How many shifts that are the same in two versions have another call sign in the newer one. */
+    public function changedSigns(RosterVersion $older, RosterVersion $newer): int
+    {
+        $signs = fn (RosterVersion $version): Collection => $version->entries()->working()
+            ->get(['employee_id', 'work_date', 'shift_type_id', 'call_sign_id'])
+            ->mapWithKeys(fn (RosterEntry $entry): array => [
+                $entry->employee_id.'|'.$entry->work_date->toDateString().'|'.$entry->shift_type_id => (int) $entry->call_sign_id,
+            ]);
+
+        $before = $signs($older);
+
+        return $signs($newer)
+            ->filter(fn (int $sign, string $shift): bool => $before->has($shift) && $before[$shift] !== $sign)
+            ->count();
     }
 }

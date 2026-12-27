@@ -1,5 +1,5 @@
-{{-- Who will not be found on the roster, and what puts them on it. Needs: $missing (late, groups, elsewhere,
-     ungrouped). --}}
+{{-- Who will not be found on the roster, or has no call sign on it, and what puts that right. Needs: $missing (late,
+     groups, elsewhere, ungrouped, unsigned). --}}
 @if ($missing['late'] !== [])
     <div class="ui-note">
         <p><b>ينضمون بعد بداية الجدول:</b> {{ implode('، ', $missing['late']) }}. لا تظهر أسماؤهم قبل هذه التواريخ.</p>
@@ -31,6 +31,15 @@
         <p><b>موظفو نوبات بلا مجموعة:</b> {{ $missing['ungrouped'] }}. لا يظهرون في الجدول حتى تضيفهم إلى مجموعة.</p>
         @if ($this->groupsUrl() !== null)
             <x-filament::link :href="$this->groupsUrl()">فتح المجموعات</x-filament::link>
+        @endif
+    </div>
+@endif
+
+@if ($missing['unsigned'] !== [])
+    <div class="ui-note">
+        <p><b>بلا نداء:</b> {{ implode('، ', $missing['unsigned']) }}. النداءات أقل من موظفي النوبة. أضف نداءات جديدة، ثم اضغط «المزيد» ثم «توزيع النداءات من جديد».</p>
+        @if ($this->callSignsUrl() !== null)
+            <x-filament::link :href="$this->callSignsUrl()">فتح أسماء النداء</x-filament::link>
         @endif
     </div>
 @endif

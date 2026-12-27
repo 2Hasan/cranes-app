@@ -126,7 +126,7 @@ class RosterNamesTest extends TestCase
         $this->arrange($groups, [5, 4, 3, 2, 1]);
 
         $rosters = app(RosterGenerator::class)->generateAll($this->start(), $this->start()->addDays(4), $this->admin)['rosters'];
-        $this->assertSame('إجازة', $this->entry($rosters[0], 'موظف أ')->off_label);
+        $this->assertSame('إجازة شفت', $this->entry($rosters[0], 'موظف أ')->off_label);
         $this->assertSame('نهار', $this->entry($rosters[4], 'موظف هـ')->shiftType->name);
     }
 

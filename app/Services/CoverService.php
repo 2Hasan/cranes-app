@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\EmployeeStatus;
 use App\Enums\WorkType;
+use App\Models\CallSignUsage;
 use App\Models\CoverAssignment;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
@@ -13,6 +14,7 @@ use App\Models\ShiftType;
 use App\Models\User;
 use App\Models\WorkGroup;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -28,6 +30,7 @@ class CoverService
         private RestRuleEngine $rules,
         private RosterVersioner $versioner,
         private RosterSelection $selection,
+        private PatternResolver $patterns,
         private AuditLogger $audit,
     ) {}
 
@@ -162,6 +165,87 @@ class CoverService
         $this->audit->record(action: 'cover.reject', subject: $cover, reason: $reason);
 
         return $cover;
+    }
+
+    /**
+     * Deletes a cover from the register. An approved one comes off the schedule in use at once, and off the changes that
+     * wait on top of it, as its approval put it there. Whoever covered in their own group is back on their day off.
+     */
+    public function delete(CoverAssignment $cover, User $by): void
+    {
+        DB::transaction(function () use ($cover, $by): void {
+            if ($cover->status === CoverAssignment::STATUS_APPROVED) {
+                $this->takeOffRoster($cover, $by);
+
+                CallSignUsage::query()
+                    ->where('employee_id', $cover->employee_id)
+                    ->where('work_group_id', $cover->work_group_id)
+                    ->whereDate('work_date', $cover->work_date->toDateString())
+                    ->delete();
+            }
+
+            $this->audit->record(action: 'cover.delete', subject: $cover, before: [
+                'employee' => $cover->employee->full_name,
+                'group' => $cover->group->name,
+                'shift' => $cover->shiftType->name,
+                'work_date' => $cover->work_date->toDateString(),
+                'status' => $cover->status,
+                'reason' => $cover->reason,
+            ]);
+
+            $cover->delete();
+        });
+    }
+
+    private function takeOffRoster(CoverAssignment $cover, User $by): void
+    {
+        $day = CarbonImmutable::instance($cover->work_date);
+        $roster = $this->selection->rosterFor($cover->work_group_id, $day);
+
+        if ($roster === null) {
+            return;
+        }
+
+        $dayOff = $this->dayOffInOwnGroup($cover, $day);
+        $entry = fn (RosterVersion $version): Builder => RosterEntry::query()
+            ->where('roster_version_id', $version->getKey())
+            ->where('employee_id', $cover->employee_id)
+            ->whereDate('work_date', $day->toDateString())
+            ->where('status', RosterEntry::STATUS_COVER);
+
+        $this->versioner->amend(
+            $roster,
+            $by,
+            "حذف تغطية: {$cover->employee->full_name}",
+            affects: fn (RosterVersion $version): bool => $entry($version)->exists(),
+            change: fn (RosterVersion $version): int => $dayOff === null
+                ? $entry($version)->delete()
+                : $entry($version)->update([
+                    'shift_type_id' => null,
+                    'call_sign_id' => null,
+                    'off_label' => $dayOff,
+                    'status' => RosterEntry::STATUS_OFF,
+                    'source' => RosterEntry::SOURCE_PATTERN,
+                    'starts_at' => null,
+                    'ends_at' => null,
+                ]),
+        );
+    }
+
+    /** The name of the day off that a cover took the place of, or null for someone who is not in the group. */
+    private function dayOffInOwnGroup(CoverAssignment $cover, CarbonImmutable $day): ?string
+    {
+        if ($cover->employee->groupOn($day)?->getKey() !== $cover->work_group_id) {
+            return null;
+        }
+
+        $step = $this->patterns->plannedStepOn(
+            $day,
+            $this->patterns->patternsOf($cover->work_group_id),
+            $cover->employee->patternOverrides()->with('version.steps')->get(),
+        );
+
+        return $step?->isOff() ? $step->off_label ?? RosterEntry::REST : RosterEntry::REST;
     }
 
     /**

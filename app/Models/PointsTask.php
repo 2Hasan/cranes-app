@@ -10,6 +10,8 @@ class PointsTask extends Model
 
     public const SOURCE_TIRE_RETURN = 'tire_return';
 
+    public const SOURCE_TIRE_TRANSFER = 'tire_transfer';
+
     /** @var list<string> */
     protected $fillable = [
         'name',

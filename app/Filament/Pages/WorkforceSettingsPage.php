@@ -94,7 +94,8 @@ class WorkforceSettingsPage extends Page
                         ])
                         ->required(),
                     Toggle::make('call_sign_duplicate_rule')
-                        ->label('منع تكرار النداء في النوبات المتزامنة'),
+                        ->label('منع تكرار النداء في النوبات المتزامنة')
+                        ->helperText('إذا كانت النداءات أقل من موظفي النوبة يبقى الزائد بلا نداء حتى تضيف نداءات.'),
                 ]),
             Section::make('المكافآت')
                 ->columns(['default' => 1, 'md' => 2])

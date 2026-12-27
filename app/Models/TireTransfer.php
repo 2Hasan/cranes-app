@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class TireTransfer extends Model
@@ -45,6 +46,16 @@ class TireTransfer extends Model
     public function toSite(): BelongsTo
     {
         return $this->belongsTo(Site::class, 'to_site_id');
+    }
+
+    /**
+     * Those who took the tires. Transfers recorded when the name was typed have none.
+     *
+     * @return BelongsToMany<Employee, $this>
+     */
+    public function employees(): BelongsToMany
+    {
+        return $this->belongsToMany(Employee::class)->withTrashed();
     }
 
     /** @return HasMany<TireReturn, $this> */

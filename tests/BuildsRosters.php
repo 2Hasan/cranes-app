@@ -67,7 +67,7 @@ trait BuildsRosters
                 ['shift_type_id' => $this->shift('first_night')->getKey(), 'off_label' => null],
                 ['shift_type_id' => $this->shift('last_night')->getKey(), 'off_label' => null],
                 ['shift_type_id' => null, 'off_label' => 'راحة'],
-                ['shift_type_id' => null, 'off_label' => 'إجازة'],
+                ['shift_type_id' => null, 'off_label' => 'إجازة شفت'],
             ]);
     }
 

@@ -428,7 +428,7 @@ trait EditsRosterEntries
             ->map(fn (ShiftType $shift): array => ['label' => $shift->name, 'kind' => $shift->code, 'shift' => $shift->getKey(), 'off' => null])
             ->concat(array_map(
                 fn (string $label): array => ['label' => $label, 'kind' => RosterEntry::STATUS_OFF, 'shift' => null, 'off' => $label],
-                ['راحة', RosterEntry::CYCLE_DAY_OFF],
+                [RosterEntry::REST, RosterEntry::CYCLE_DAY_OFF],
             ))
             ->reject(fn (array $target): bool => $target['shift'] === null
                 ? $entry->stateKey() === RosterEntry::STATUS_OFF && $entry->stateLabel() === $target['off']

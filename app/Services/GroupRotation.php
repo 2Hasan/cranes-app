@@ -7,6 +7,7 @@ use App\Models\Pattern;
 use App\Models\PatternStep;
 use App\Models\PatternVersion;
 use App\Models\Roster;
+use App\Models\RosterEntry;
 use App\Models\RosterVersion;
 use App\Models\ShiftType;
 use App\Models\User;
@@ -54,7 +55,7 @@ class GroupRotation
 
         $cycles = $versions
             ->mapWithKeys(fn (PatternVersion $version): array => [
-                $version->getKey() => $version->pattern->name.' ('.implode(' ← ', $this->stepNames($version)).')',
+                $version->getKey() => $version->pattern->name.' ('.implode(' ← ', $version->dayNames()).')',
             ])
             ->all();
 
@@ -71,8 +72,8 @@ class GroupRotation
         $versions = $this->latestVersions();
 
         $followed = $this->groups()
-            ->map(fn (WorkGroup $group): ?int => $this->intended($group, CarbonImmutable::today())?->pattern_version_id)
-            ->filter(fn (?int $id): bool => $id !== null && $versions->contains('id', $id))
+            ->map(fn (WorkGroup $group): ?int => $versions->firstWhere('pattern_id', $this->intended($group, CarbonImmutable::today())?->version->pattern_id)?->getKey())
+            ->filter()
             ->countBy()
             ->sortDesc()
             ->keys()
@@ -120,6 +121,118 @@ class GroupRotation
         }
 
         return $places;
+    }
+
+    /**
+     * The cycle set for each group, as it is now, and what it has the group on the first day. A group with none has no
+     * cycle and no first day.
+     *
+     * @return list<array{group: string, cycle: ?string, first: ?string, kind: string}>
+     */
+    public function own(CarbonImmutable $from): array
+    {
+        return $this->groups()
+            ->map(function (WorkGroup $group) use ($from): array {
+                $assignment = $this->intended($group, $from);
+                $version = $assignment === null ? null : $this->newestOf($assignment->version);
+                $index = $this->placeIn($assignment, $version, $from) - 1;
+
+                return [
+                    'group' => $group->letter(),
+                    'cycle' => $version?->pattern->name,
+                    'first' => $version?->dayNames()[$index] ?? null,
+                    'kind' => $version?->steps->values()->get($index)?->shiftType->code ?? RosterEntry::STATUS_OFF,
+                ];
+            })
+            ->values()
+            ->all();
+    }
+
+    /** Whether any group has a cycle of its own to keep. */
+    public function hasOwn(): bool
+    {
+        return GroupPattern::query()->whereIn('work_group_id', $this->groups()->modelKeys())->exists();
+    }
+
+    /**
+     * Keeps every group on the cycle set for it over a period, with the changes to it that are scheduled there. A cycle
+     * edited since then is followed as it is now, from the same place. A group with no cycle joins the others'.
+     *
+     * @return list<string> What the user should know about the arrangement.
+     */
+    public function keepOwn(CarbonImmutable $from, CarbonImmutable $to, ?User $by = null): array
+    {
+        return DB::transaction(function () use ($from, $to, $by): array {
+            $without = $this->groups()->reject(fn (WorkGroup $group): bool => $group->patterns()->exists());
+
+            $this->placeNew($from, $to, $by);
+
+            foreach ($this->groups()->whereNotIn('id', $without->modelKeys()) as $group) {
+                $this->renew($group, $from, $to, $by);
+            }
+
+            return $without->isEmpty() ? [] : [
+                'بلا نمط: '.$without->pluck('name')->implode('، ').'، فوُضعت على '.$this->versionOf($this->defaultCycle())->pattern->name.'.',
+            ];
+        });
+    }
+
+    /** Moves a group to the newest version of the cycles it follows in a period, each from the same place. */
+    private function renew(WorkGroup $group, CarbonImmutable $from, CarbonImmutable $to, ?User $by): void
+    {
+        $first = $this->firstOpenDay($group, $from, $to);
+        $current = $first->gt($to) ? null : $this->intended($group, $first);
+
+        $outdated = $group->patterns()
+            ->with('version')
+            ->whereDate('starts_on', '<=', $to->toDateString())
+            ->whereDate('starts_on', '>', $first->toDateString())
+            ->get()
+            ->when($current !== null, fn (Collection $later): Collection => $later->prepend($current)->unique('id'))
+            ->filter(fn (GroupPattern $assignment): bool => ! $this->newestOf($assignment->version)->is($assignment->version));
+
+        if ($current === null || $outdated->isEmpty()) {
+            return;
+        }
+
+        $this->keepingNextRoster($group, $to, $by, function () use ($outdated, $group, $first, $by): void {
+            foreach ($outdated as $assignment) {
+                $version = $this->newestOf($assignment->version);
+                $day = CarbonImmutable::instance($assignment->starts_on)->max($first);
+
+                $this->assignments->assignGroup(
+                    $group,
+                    $version,
+                    $day->subDays($this->placeIn($assignment, $version, $day) - 1),
+                    $day,
+                    $by,
+                    'أحدث إصدار من نمط المجموعة',
+                    forBegunPeriod: true,
+                );
+            }
+        });
+    }
+
+    /** The place a group has on a day in a version of the cycle it follows, which may have more days or fewer now. */
+    private function placeIn(?GroupPattern $assignment, ?PatternVersion $version, CarbonImmutable $day): int
+    {
+        if ($assignment === null || $version === null) {
+            return 1;
+        }
+
+        $days = max(1, $assignment->version->steps->count());
+        $offset = (int) CarbonImmutable::instance($assignment->anchor_date)->diffInDays($day, false);
+
+        return ((($offset % $days) + $days) % $days) % max(1, $version->steps->count()) + 1;
+    }
+
+    private function newestOf(PatternVersion $version): PatternVersion
+    {
+        return PatternVersion::query()
+            ->where('pattern_id', $version->pattern_id)
+            ->with('steps.shiftType', 'pattern')
+            ->orderByDesc('version_no')
+            ->firstOrFail();
     }
 
     /**
@@ -199,28 +312,40 @@ class GroupRotation
             return;
         }
 
+        $this->keepingNextRoster($group, $to, $by, function (?CarbonImmutable $nextRoster) use ($group, $version, $anchor, $startsOn, $by): void {
+            // Changes scheduled for later belonged to the old arrangement, and would undo this one when their day came.
+            $later = GroupPattern::query()
+                ->where('work_group_id', $group->getKey())
+                ->whereDate('starts_on', '>', $startsOn->toDateString())
+                ->when($nextRoster !== null, fn ($patterns) => $patterns->whereDate('starts_on', '<', $nextRoster->toDateString()))
+                ->get();
+
+            foreach ($later as $scheduled) {
+                $this->audit->record(action: 'group.pattern_remove', subject: $group, before: [
+                    'pattern_version' => $scheduled->pattern_version_id,
+                    'anchor' => $scheduled->anchor_date->toDateString(),
+                    'starts_on' => $scheduled->starts_on->toDateString(),
+                ]);
+                $scheduled->delete();
+            }
+
+            $this->assignments->assignGroup($group, $version, $anchor, $startsOn, $by, 'ترتيب المجموعات عند إنشاء الجدول', forBegunPeriod: true);
+        });
+    }
+
+    /**
+     * Changes what a group follows over a period and leaves its next roster on the arrangement it was made on, for
+     * whoever is added to that one later.
+     *
+     * @param  callable(?CarbonImmutable): void  $change  Given the first day of the next roster, if there is one.
+     */
+    private function keepingNextRoster(WorkGroup $group, CarbonImmutable $to, ?User $by, callable $change): void
+    {
         $nextRoster = $this->nextRosterStart($group, $to);
         $keptByNext = $nextRoster === null ? null : $this->intended($group, $nextRoster);
 
-        // Changes scheduled for later belonged to the old arrangement, and would undo this one when their day came.
-        $later = GroupPattern::query()
-            ->where('work_group_id', $group->getKey())
-            ->whereDate('starts_on', '>', $startsOn->toDateString())
-            ->when($nextRoster !== null, fn ($patterns) => $patterns->whereDate('starts_on', '<', $nextRoster->toDateString()))
-            ->get();
+        $change($nextRoster);
 
-        foreach ($later as $scheduled) {
-            $this->audit->record(action: 'group.pattern_remove', subject: $group, before: [
-                'pattern_version' => $scheduled->pattern_version_id,
-                'anchor' => $scheduled->anchor_date->toDateString(),
-                'starts_on' => $scheduled->starts_on->toDateString(),
-            ]);
-            $scheduled->delete();
-        }
-
-        $this->assignments->assignGroup($group, $version, $anchor, $startsOn, $by, 'ترتيب المجموعات عند إنشاء الجدول', forBegunPeriod: true);
-
-        // Whoever is added to the next roster later has to follow the arrangement it was made on.
         if ($keptByNext !== null && ! $keptByNext->starts_on->isSameDay($nextRoster)) {
             $this->assignments->assignGroup(
                 $group,
@@ -268,13 +393,13 @@ class GroupRotation
     {
         $assignment = $this->intended($group, $from);
 
-        if ($assignment === null || (string) $assignment->pattern_version_id !== (string) $cycle) {
-            return null;
-        }
+        $version = $cycle === self::STANDARD ? null : PatternVersion::query()->with('steps')->find($cycle);
 
-        $offset = (int) CarbonImmutable::instance($assignment->anchor_date)->diffInDays($from, false);
-
-        return (($offset % $count) + $count) % $count + 1;
+        // The groups of a cycle that was edited since keep their places in it, while it has as many days.
+        return $assignment !== null && $version !== null && $assignment->version->pattern_id === $version->pattern_id
+            && ($assignment->version->is($version) || $assignment->version->steps->count() === $count)
+                ? $this->placeIn($assignment, $version, $from)
+                : null;
     }
 
     private function inForce(WorkGroup $group, CarbonImmutable $day): ?GroupPattern
@@ -299,21 +424,12 @@ class GroupRotation
         if ($cycle !== self::STANDARD) {
             $version = PatternVersion::query()->with('steps.shiftType')->find($cycle);
 
-            return $version === null ? [] : $this->stepNames($version);
+            return $version === null ? [] : $version->dayNames();
         }
 
         $shifts = ShiftType::query()->whereIn('code', ['day', 'first_night', 'last_night'])->pluck('name', 'code');
 
-        return [$shifts['day'] ?? 'نهار', $shifts['first_night'] ?? 'أول ليل', $shifts['last_night'] ?? 'آخر ليل', 'راحة', 'إجازة'];
-    }
-
-    /** @return list<string> */
-    private function stepNames(PatternVersion $version): array
-    {
-        return $version->steps
-            ->map(fn (PatternStep $step): string => $step->shiftType->name ?? $step->off_label ?? 'راحة')
-            ->values()
-            ->all();
+        return [$shifts['day'] ?? 'نهار', $shifts['first_night'] ?? 'أول ليل', $shifts['last_night'] ?? 'آخر ليل', RosterEntry::REST, RosterEntry::CYCLE_DAY_OFF];
     }
 
     /** @return Collection<int, PatternVersion> The latest version of each active pattern. */
@@ -333,9 +449,9 @@ class GroupRotation
     private function standardVersion(Collection $versions): ?PatternVersion
     {
         return $versions->first(fn (PatternVersion $version): bool => $version->steps
-            ->map(fn (PatternStep $step): string => $step->shiftType->code ?? 'off:'.($step->off_label ?? 'راحة'))
+            ->map(fn (PatternStep $step): string => $step->shiftType->code ?? 'off:'.($step->off_label ?? RosterEntry::REST))
             ->values()
-            ->all() === ['day', 'first_night', 'last_night', 'off:راحة', 'off:إجازة']);
+            ->all() === ['day', 'first_night', 'last_night', 'off:'.RosterEntry::REST, 'off:'.RosterEntry::CYCLE_DAY_OFF]);
     }
 
     private function createStandard(): PatternVersion
@@ -352,8 +468,8 @@ class GroupRotation
             $shift('day'),
             $shift('first_night'),
             $shift('last_night'),
-            ['shift_type_id' => null, 'off_label' => 'راحة'],
-            ['shift_type_id' => null, 'off_label' => 'إجازة'],
+            ['shift_type_id' => null, 'off_label' => RosterEntry::REST],
+            ['shift_type_id' => null, 'off_label' => RosterEntry::CYCLE_DAY_OFF],
         ]);
 
         return $pattern->versions()->with('steps.shiftType')->firstOrFail();

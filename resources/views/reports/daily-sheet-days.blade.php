@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="utf-8">
-    <title>جدول الأسبوع {{ $sheets[0]['date'] ?? '' }}</title>
+    <title>جدول النوبات {{ $sheets[0]['date'] ?? '' }}</title>
     <style>
         body { font-family: dejavusans, sans-serif; font-size: 10pt; color: #000000; direction: rtl; }
         .sheet-table { font-size: 10pt; }

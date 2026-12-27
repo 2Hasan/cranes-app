@@ -4,7 +4,7 @@ use App\Services\CallSigns;
 use App\Services\LeaveLedger;
 use App\Services\LeaveRequests;
 use App\Services\MaintenanceAlerts;
-use App\Services\TireReturnPoints;
+use App\Services\TirePoints;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -48,13 +48,13 @@ Artisan::command('leave:accrue-annual', function (LeaveLedger $ledger) {
 // Early in the day, so the year's entitlement is in place before the day's leave decisions.
 Schedule::command('leave:accrue-annual')->dailyAt('00:20');
 
-Artisan::command('points:sync-tire-returns', function (TireReturnPoints $points) {
+Artisan::command('points:sync-tires', function (TirePoints $points) {
     $processed = $points->syncAll();
 
-    $this->info("Checked {$processed} tire return(s). Missing points were added; existing ones were not doubled.");
-})->purpose('Safety net: makes sure every tire return has its points entry, once');
+    $this->info("Checked {$processed} tire transfer(s) and return(s). Missing points were added; existing ones were not doubled.");
+})->purpose('Safety net: makes sure every tire transfer and return has its points entries, once');
 
-Schedule::command('points:sync-tire-returns')->dailyAt('01:00');
+Schedule::command('points:sync-tires')->dailyAt('01:00');
 
 // Daily backup of the database and private files, then pruning old ones (retention is set in config/backup.php).
 Schedule::command('backup:run')->dailyAt('02:00');

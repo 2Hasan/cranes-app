@@ -28,7 +28,7 @@ class TireStock
 
     public const STATUS_PENDING = 'pending';
 
-    public function __construct(private TireReturnPoints $points) {}
+    public function __construct(private TirePoints $points) {}
 
     /**
      * Finds the owner by name, ignoring extra spaces, or creates it.
@@ -88,6 +88,10 @@ class TireStock
     }
 
     /**
+     * Moves tires to another site. It counts in the points of everyone who took them.
+     *
+     * @param  Collection<int, Employee>  $employees
+     *
      * @throws ValidationException
      */
     public function transfer(
@@ -95,7 +99,7 @@ class TireStock
         Site $to,
         TireOwner $owner,
         int $quantity,
-        string $handledBy,
+        Collection $employees,
         Carbon $movedAt,
         ?string $note,
         User $by,
@@ -104,7 +108,11 @@ class TireStock
             throw ValidationException::withMessages(['to_site_id' => 'لا يمكن النقل لنفس الموقع.']);
         }
 
-        return DB::transaction(function () use ($from, $to, $owner, $quantity, $handledBy, $movedAt, $note, $by): TireTransfer {
+        return DB::transaction(function () use ($from, $to, $owner, $quantity, $employees, $movedAt, $note, $by): TireTransfer {
+            if ($employees->isEmpty()) {
+                throw ValidationException::withMessages(['employee_ids' => 'اختر من أخذها.']);
+            }
+
             $available = $this->balance($from, $owner);
 
             if ($quantity > $available) {
@@ -113,16 +121,21 @@ class TireStock
                 ]);
             }
 
-            return TireTransfer::create([
+            $transfer = TireTransfer::create([
                 'from_site_id' => $from->getKey(),
                 'to_site_id' => $to->getKey(),
                 'tire_owner_id' => $owner->getKey(),
                 'quantity' => $quantity,
-                'handled_by' => $handledBy,
+                'handled_by' => $this->namesOf($employees),
                 'moved_at' => $movedAt,
                 'note' => $note,
                 'created_by' => $by->getKey(),
             ]);
+
+            $transfer->employees()->attach($employees->pluck('id')->all());
+            $this->points->record($transfer);
+
+            return $transfer;
         });
     }
 
@@ -379,6 +392,11 @@ class TireStock
     }
 
     /**
+     * Changes a transfer, and moves its points when others took the tires. One recorded with a typed name keeps it until
+     * employees are chosen.
+     *
+     * @param  Collection<int, Employee>  $employees
+     *
      * @throws ValidationException
      */
     public function updateTransfer(
@@ -387,7 +405,7 @@ class TireStock
         Site $to,
         TireOwner $owner,
         int $quantity,
-        string $handledBy,
+        Collection $employees,
         Carbon $movedAt,
         ?string $note,
     ): TireTransfer {
@@ -395,7 +413,11 @@ class TireStock
             throw ValidationException::withMessages(['to_site_name' => 'لا يمكن النقل لنفس الموقع.']);
         }
 
-        return $this->guard(function () use ($transfer, $from, $to, $owner, $quantity, $handledBy, $movedAt, $note): TireTransfer {
+        return $this->guard(function () use ($transfer, $from, $to, $owner, $quantity, $employees, $movedAt, $note): TireTransfer {
+            if ($employees->isEmpty() && $transfer->employees()->exists()) {
+                throw ValidationException::withMessages(['employee_ids' => 'اختر من أخذها.']);
+            }
+
             $this->positiveQuantity($quantity);
 
             $returned = $this->returnedTotal($transfer);
@@ -411,10 +433,16 @@ class TireStock
                 'to_site_id' => $to->getKey(),
                 'tire_owner_id' => $owner->getKey(),
                 'quantity' => $quantity,
-                'handled_by' => $handledBy,
+                'handled_by' => $employees->isEmpty() ? $transfer->handled_by : $this->namesOf($employees),
                 'moved_at' => $movedAt,
                 'note' => $note,
             ]);
+
+            $changes = $transfer->employees()->sync($employees->pluck('id')->all());
+
+            if ($changes['attached'] !== [] || $changes['detached'] !== []) {
+                $this->points->follow($transfer, $changes['attached']);
+            }
 
             return $transfer;
         });

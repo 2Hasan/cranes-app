@@ -80,7 +80,7 @@ class GroupRotationTest extends TestCase
                 ['shift_type_id' => $this->shift('first_night')->getKey(), 'off_label' => null],
                 ['shift_type_id' => $this->shift('last_night')->getKey(), 'off_label' => null],
                 ['shift_type_id' => null, 'off_label' => 'راحة'],
-                ['shift_type_id' => null, 'off_label' => 'إجازة'],
+                ['shift_type_id' => null, 'off_label' => 'إجازة شفت'],
             ]);
     }
 
@@ -155,7 +155,7 @@ class GroupRotationTest extends TestCase
 
         $grid = app(RosterGrid::class)->build(app(RosterSelection::class)->period($this->generate($group)));
 
-        $this->assertSame(['نهار', 'أول ليل', 'آخر ليل', 'راحة', 'إجازة'], array_column($grid['groups'][0]['rows'][0]['cells'], 'label'));
+        $this->assertSame(['نهار', 'أول ليل', 'آخر ليل', 'راحة', 'إجازة شفت'], array_column($grid['groups'][0]['rows'][0]['cells'], 'label'));
     }
 
     public function test_a_shift_is_headed_by_the_group_that_works_it_and_by_none_when_empty(): void
@@ -165,7 +165,7 @@ class GroupRotationTest extends TestCase
         $day = $this->day($this->generate($group));
 
         $this->assertSame(['أ', '', ''], array_column($day['shifts'], 'groups'));
-        $this->assertSame(['راحة' => [], 'إجازة' => []], $this->away($day));
+        $this->assertSame(['راحة' => [], 'إجازة شفت' => []], $this->away($day));
     }
 
     public function test_all_groups_are_generated_together_and_one_day_shows_who_is_on_each_shift_and_who_is_off(): void
@@ -181,7 +181,7 @@ class GroupRotationTest extends TestCase
 
         // Tuesday: أ on days, هـ on the first night, د on the last night, ج resting and ب off.
         $this->assertSame(['أ', 'هـ', 'د'], array_column($days[0]['shifts'], 'groups'));
-        $this->assertSame(['راحة' => ['موظف ج'], 'إجازة' => ['موظف ب']], $this->away($days[0]));
+        $this->assertSame(['راحة' => ['موظف ج'], 'إجازة شفت' => ['موظف ب']], $this->away($days[0]));
         // Wednesday: every group has moved one step on.
         $this->assertSame(['ب', 'أ', 'هـ'], array_column($days[1]['shifts'], 'groups'));
     }
@@ -232,8 +232,8 @@ class GroupRotationTest extends TestCase
 
         $groups = app(RosterGrid::class)->build(app(RosterSelection::class)->period($rosters[0]))['groups'];
 
-        $this->assertSame(['نهار', 'أول ليل', 'آخر ليل', 'راحة', 'إجازة'], array_column($groups[0]['summary'], 'label'));
-        $this->assertSame(['إجازة', 'نهار', 'أول ليل', 'آخر ليل', 'راحة'], array_column($groups[1]['summary'], 'label'));
+        $this->assertSame(['نهار', 'أول ليل', 'آخر ليل', 'راحة', 'إجازة شفت'], array_column($groups[0]['summary'], 'label'));
+        $this->assertSame(['إجازة شفت', 'نهار', 'أول ليل', 'آخر ليل', 'راحة'], array_column($groups[1]['summary'], 'label'));
         $this->assertSame(['أ', 'ب', 'ج', 'د', 'هـ'], array_column($groups, 'letter'));
     }
 
@@ -399,7 +399,7 @@ class GroupRotationTest extends TestCase
     {
         $day = $this->day($this->allRosters()[0]);
 
-        $this->assertSame(['راحة' => ['موظف ج'], 'إجازة' => ['موظف ب']], $this->away($day));
+        $this->assertSame(['راحة' => ['موظف ج'], 'إجازة شفت' => ['موظف ب']], $this->away($day));
         $this->assertEqualsCanonicalizing(
             ['موظف أ', 'موظف د', 'موظف هـ'],
             array_column(array_filter(array_merge(...$day['lines'])), 'name'),
@@ -483,12 +483,12 @@ class GroupRotationTest extends TestCase
             ->call('clickCell', $resting->getKey())
             ->call('moveHere', $this->date(4), $this->shift('day')->getKey())
             ->call('clickCell', $working->getKey())
-            ->call('moveHere', self::START, null, 'إجازة');
+            ->call('moveHere', self::START, null, 'إجازة شفت');
 
         $this->assertSame($this->shift('day')->getKey(), $resting->fresh()->shift_type_id);
         $this->assertNull($working->fresh()->shift_type_id);
         $this->assertSame(RosterEntry::STATUS_OFF, $working->fresh()->status);
-        $this->assertSame('إجازة', $working->fresh()->off_label);
+        $this->assertSame('إجازة شفت', $working->fresh()->off_label);
     }
 
     public function test_someone_moved_onto_another_groups_shift_gets_a_call_sign_nobody_there_has(): void
@@ -539,7 +539,7 @@ class GroupRotationTest extends TestCase
             ->call('clickCell', $onDays->getKey())
             ->call('clickCell', $off->getKey());
 
-        $this->assertSame('إجازة', $onDays->fresh()->off_label);
+        $this->assertSame('إجازة شفت', $onDays->fresh()->off_label);
         $this->assertSame($this->shift('day')->getKey(), $off->fresh()->shift_type_id);
     }
 
@@ -553,11 +553,11 @@ class GroupRotationTest extends TestCase
             ->set('dayDate', $this->date(3))
             ->callAction('edit')
             ->call('clickCell', $this->entry($roster, 'موظف أ', 3)->getKey())
-            ->call('moveHere', $this->date(3), null, 'إجازة')
+            ->call('moveHere', $this->date(3), null, 'إجازة شفت')
             ->callAction('stopEditing');
 
         $this->assertFalse($roster->fresh()->latestVersion()->isApproved());
-        $this->assertSame('إجازة', $this->entry($roster->fresh(), 'موظف أ', 3)->off_label);
+        $this->assertSame('إجازة شفت', $this->entry($roster->fresh(), 'موظف أ', 3)->off_label);
     }
 
     public function test_the_shared_sheet_names_those_on_rest_and_leave(): void
@@ -568,7 +568,7 @@ class GroupRotationTest extends TestCase
 
         $sheet = app(DailySheet::class)->build($this->start());
 
-        $this->assertSame(['راحة' => ['موظف ج'], 'إجازة' => ['موظف ب']], $this->away($sheet));
+        $this->assertSame(['راحة' => ['موظف ج'], 'إجازة شفت' => ['موظف ب']], $this->away($sheet));
         $this->assertStringContainsString('موظف ج', view('reports.daily-sheet-body', ['sheet' => $sheet, 'withOff' => true])->render());
     }
 
@@ -580,7 +580,7 @@ class GroupRotationTest extends TestCase
 
         $day = $this->day(Roster::query()->orderBy('id')->firstOrFail());
         $this->assertSame(['أ', 'ب', 'ج'], array_column($day['shifts'], 'groups'));
-        $this->assertSame(['راحة' => ['موظف د'], 'إجازة' => ['موظف هـ']], $this->away($day));
+        $this->assertSame(['راحة' => ['موظف د'], 'إجازة شفت' => ['موظف هـ']], $this->away($day));
     }
 
     public function test_the_chosen_first_day_places_win_over_the_earlier_ones(): void
@@ -588,11 +588,11 @@ class GroupRotationTest extends TestCase
         $groups = $this->fiveGroups();
 
         // ب moves to the first night and هـ to the off day, so they trade places.
-        $this->createForAll(['places' => $this->places($groups, [1, 2, 4, 3, 5])]);
+        $this->createForAll(['arrangement' => 'one', 'places' => $this->places($groups, [1, 2, 4, 3, 5])]);
 
         $day = $this->day(Roster::query()->orderBy('id')->firstOrFail());
         $this->assertSame(['أ', 'ب', 'د'], array_column($day['shifts'], 'groups'));
-        $this->assertSame(['راحة' => ['موظف ج'], 'إجازة' => ['موظف هـ']], $this->away($day));
+        $this->assertSame(['راحة' => ['موظف ج'], 'إجازة شفت' => ['موظف هـ']], $this->away($day));
     }
 
     public function test_keeping_the_places_does_not_assign_the_patterns_again(): void
@@ -613,10 +613,10 @@ class GroupRotationTest extends TestCase
         // ب joins أ on the day shift.
         $places = $this->places($groups, [1, 1, 4, 3, 2]);
 
-        $this->createForAll(['places' => $places]);
+        $this->createForAll(['arrangement' => 'one', 'places' => $places]);
         $this->assertEqualsCanonicalizing($old, Roster::query()->pluck('id')->all());
 
-        $this->createForAll(['places' => $places, 'replace_drafts' => true]);
+        $this->createForAll(['arrangement' => 'one', 'places' => $places, 'replace_drafts' => true]);
 
         $this->assertSame(5, Roster::query()->count());
         $this->assertEmpty(array_intersect($old, Roster::query()->pluck('id')->all()));

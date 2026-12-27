@@ -214,7 +214,7 @@ class RosterGenerator
         $created = 0;
         $added = 0;
 
-        foreach (WorkGroup::query()->where('is_active', true)->orderBy('name')->get() as $group) {
+        foreach ($this->largestFirst($from, $to) as $group) {
             $replaced = $replaceDrafts && $by !== null ? $this->draftsInside($group, $from, $to) : new EloquentCollection;
             $kept = Roster::query()
                 ->where('work_group_id', $group->getKey())
@@ -277,6 +277,24 @@ class RosterGenerator
         }
 
         return ['rosters' => $rosters, 'created' => $created, 'added' => $added, 'skipped' => $skipped];
+    }
+
+    /**
+     * The active groups by how many members they have in a period. Whoever joins a larger group on its shift is planned
+     * after it, and has an extra call sign.
+     *
+     * @return EloquentCollection<int, WorkGroup>
+     */
+    private function largestFirst(CarbonImmutable $from, CarbonImmutable $to): EloquentCollection
+    {
+        return WorkGroup::query()
+            ->where('is_active', true)
+            ->withCount(['assignments as members' => fn ($members) => $members
+                ->whereDate('starts_on', '<=', $to->toDateString())
+                ->where(fn ($open) => $open->whereNull('ends_on')->orWhereDate('ends_on', '>=', $from->toDateString()))])
+            ->orderByDesc('members')
+            ->orderBy('name')
+            ->get();
     }
 
     /**

@@ -39,7 +39,7 @@ class TireTransferPageTest extends TestCase
                 'owner_name' => 'ملكنا',
                 'to_site_name' => 'الفروسية',
                 'quantity' => 100,
-                'handled_by' => 'أحمد',
+                'employee_ids' => [Employee::factory()->create(['full_name' => 'أحمد'])->getKey()],
                 'moved_at' => '2026-11-10 09:30:00',
             ])
             ->assertHasNoActionErrors();

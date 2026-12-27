@@ -8,6 +8,7 @@ use App\Models\GroupMinStaff;
 use App\Models\GroupPattern;
 use App\Models\Pattern;
 use App\Models\PatternVersion;
+use App\Models\RosterEntry;
 use App\Models\User;
 use App\Models\WorkGroup;
 use Carbon\CarbonImmutable;
@@ -23,6 +24,8 @@ class PatternAssignments
     public function __construct(private AuditLogger $audit) {}
 
     /**
+     * A day off saved without a name is «راحة» after a shift, and «إجازة شفت» after another day off.
+     *
      * @param  list<array{shift_type_id: ?int, off_label: ?string}>  $steps
      */
     public function savePattern(?Pattern $pattern, string $name, array $steps, bool $active = true, ?User $by = null): Pattern
@@ -52,11 +55,13 @@ class PatternAssignments
                 $version->steps()->delete();
             }
 
-            foreach (array_values($steps) as $index => $step) {
+            $steps = array_values($steps);
+
+            foreach ($steps as $index => $step) {
                 $version->steps()->create([
                     'position' => $index + 1,
                     'shift_type_id' => $step['shift_type_id'] ?? null,
-                    'off_label' => ($step['shift_type_id'] ?? null) === null ? ($step['off_label'] ?: 'راحة') : null,
+                    'off_label' => ($step['shift_type_id'] ?? null) === null ? (($step['off_label'] ?? null) ?: $this->dayOffName($steps, $index)) : null,
                 ]);
             }
 
@@ -156,6 +161,15 @@ class PatternAssignments
 
             $this->audit->record(action: 'group.minimums', subject: $group, after: $minimums);
         });
+    }
+
+    /** @param  list<array{shift_type_id: ?int, off_label: ?string}>  $steps */
+    private function dayOffName(array $steps, int $index): string
+    {
+        // The cycle repeats, so the day before its first is its last.
+        $before = $steps[$index === 0 ? count($steps) - 1 : $index - 1];
+
+        return count($steps) > 1 && ($before['shift_type_id'] ?? null) === null ? RosterEntry::CYCLE_DAY_OFF : RosterEntry::REST;
     }
 
     /**

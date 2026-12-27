@@ -29,6 +29,15 @@ class PatternVersion extends Model
         return $this->belongsTo(Pattern::class);
     }
 
+    /** @return list<string> What each day of the cycle is called, in order. */
+    public function dayNames(): array
+    {
+        return $this->steps
+            ->map(fn (PatternStep $step): string => $step->shiftType->name ?? $step->off_label ?? RosterEntry::REST)
+            ->values()
+            ->all();
+    }
+
     /** @return HasMany<PatternStep, $this> */
     public function steps(): HasMany
     {

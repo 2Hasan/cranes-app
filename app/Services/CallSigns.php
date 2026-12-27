@@ -5,12 +5,14 @@ namespace App\Services;
 use App\Models\CallSign;
 use App\Models\CallSignSequence;
 use App\Models\CallSignUsage;
+use App\Models\Employee;
 use App\Models\EmployeeCallSignPin;
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -33,7 +35,12 @@ class CallSigns
      * after them. Entries that are not working (off, leave) get no sign. With $onlyMissing, entries that
      * already have a sign keep it and only the others get one.
      *
-     * The signs rotate in the order of the group's sequence, or in their listed order when it has none.
+     * With the duplicate rule on, nobody shares a sign with someone at the same time, or with another group on the same
+     * shift. Pinned signs are given out first, so the others get what is left. When the signs run out, whoever is left
+     * has none.
+     *
+     * The signs rotate in the order of the group's sequence, or in their listed order when it has none. The fixed ones
+     * are given out first on every shift, so the others are only for whoever is left, each time someone else.
      */
     public function plan(RosterVersion $version, bool $onlyMissing = false): void
     {
@@ -43,127 +50,445 @@ class CallSigns
 
         $version->loadMissing('roster');
         $groupId = $version->roster->work_group_id;
-        $ids = $this->rotation($groupId);
 
-        $entries = RosterEntry::query()
-            ->where('roster_version_id', $version->getKey())
-            ->working()
-            ->orderBy('starts_at')
-            ->get();
+        $entries = $version->entries()->working()->with('version.roster')->orderBy('starts_at')->orderBy('id')->get();
 
         if ($entries->isEmpty()) {
             return;
         }
 
         $worked = $this->workedSigns($groupId, $version);
-        $pins = EmployeeCallSignPin::query()->where('enabled', true)->pluck('call_sign_id', 'employee_id');
-        $perEmployee = $this->settings->get('call_sign_mode') !== 'group';
-        $avoidClashes = (bool) $this->settings->get('call_sign_duplicate_rule');
-
-        $cursor = [];
+        $pins = $this->pins();
+        $avoidClashes = $this->avoidsClashes();
+        $settled = [];
         $busy = [];
 
-        if ($onlyMissing) {
-            foreach ($entries->whereNotNull('call_sign_id') as $entry) {
-                $this->occupy($busy, $entry->call_sign_id, [CarbonImmutable::instance($entry->starts_at), CarbonImmutable::instance($entry->ends_at)]);
-            }
+        foreach ($avoidClashes ? $this->besides($entries, $groupId) : [] as $other) {
+            $busy[$other->call_sign_id][] = $this->slot($other);
         }
 
         foreach ($entries as $entry) {
-            $key = $perEmployee ? $entry->employee_id : $groupId;
-            $dateKey = $entry->employee_id.'|'.$entry->work_date->toDateString();
-            $window = [CarbonImmutable::instance($entry->starts_at), CarbonImmutable::instance($entry->ends_at)];
+            $sign = $onlyMissing && $entry->call_sign_id !== null
+                ? $entry->call_sign_id
+                : $worked->get($entry->employee_id.'|'.$entry->work_date->toDateString());
 
-            if ($onlyMissing && $entry->call_sign_id !== null) {
-                $position = array_search($entry->call_sign_id, $ids, true);
+            if ($sign !== null) {
+                $settled[$entry->getKey()] = $sign;
+                $busy[$sign][] = $this->slot($entry);
+            }
+        }
 
-                if ($position !== false) {
+        $displaced = $this->reservePins($entries, $pins, $settled, $busy, $avoidClashes);
+
+        $fixed = $this->fixedSigns();
+        $ids = array_values(array_unique([...$this->rotation($groupId), ...$fixed]));
+        $spares = array_diff($this->activeSigns(), $ids);
+        $perEmployee = $this->settings->get('call_sign_mode') !== 'group';
+        $cursor = [];
+        $lastExtra = $this->lastExtraSigns($entries, $fixed);
+
+        foreach ($entries->groupBy($this->shiftKey(...)) as $shift) {
+            // Whoever had an extra sign last comes first, so the next one falls to someone else.
+            foreach ($shift->sortByDesc(fn (RosterEntry $entry): string => $lastExtra[$entry->employee_id] ?? '') as $entry) {
+                $key = $perEmployee ? $entry->employee_id : $groupId;
+                $sign = $settled[$entry->getKey()] ?? null;
+
+                if ($sign === null) {
+                    $cursor[$key] ??= $this->lastIndex($groupId, $ids, $perEmployee ? $entry->employee_id : null);
+                    $slot = $this->slot($entry);
+                    $isFree = fn (int $id): bool => ! $avoidClashes || $this->holders($busy, $id, $slot) === [];
+                    $position = $this->nextPosition($ids, $cursor[$key], fn (int $id): bool => in_array($id, $fixed, true) && $isFree($id))
+                        ?? $this->nextPosition($ids, $cursor[$key], $isFree);
+
+                    if ($position !== null) {
+                        $cursor[$key] = $position;
+                    }
+
+                    $sign = $position !== null ? $ids[$position] : Arr::first($spares, $isFree);
+
+                    if ($sign !== null) {
+                        $busy[$sign][] = $slot;
+                    }
+                } elseif ($sign !== $pins->get($entry->employee_id) && ($position = array_search($sign, $ids, true)) !== false) {
                     $cursor[$key] = $position;
                 }
 
-                continue;
-            }
-
-            if (! array_key_exists($key, $cursor)) {
-                $cursor[$key] = $this->lastIndex($groupId, $ids, $perEmployee ? $entry->employee_id : null);
-            }
-
-            if ($worked->has($dateKey)) {
-                $position = array_search($worked[$dateKey], $ids, true);
-
-                if ($position !== false) {
-                    $cursor[$key] = $position;
+                if ($fixed !== [] && $sign !== null && ! in_array($sign, $fixed, true)) {
+                    $lastExtra[$entry->employee_id] = $entry->work_date->toDateString();
                 }
 
-                $this->occupy($busy, $worked[$dateKey], $window);
-                $entry->update(['call_sign_id' => $worked[$dateKey]]);
-
-                continue;
+                if ($entry->call_sign_id !== $sign) {
+                    $entry->update(['call_sign_id' => $sign]);
+                }
             }
+        }
 
-            if ($pins->has($entry->employee_id)) {
-                $this->occupy($busy, $pins[$entry->employee_id], $window);
-                $entry->update(['call_sign_id' => $pins[$entry->employee_id]]);
-
-                continue;
-            }
-
-            if ($ids === []) {
-                continue;
-            }
-
-            // Walks the rotation to the next sign that is free at that time. When every sign clashes
-            // (more shifts than signs at once), the rotation's next sign is used and the clash is left visible.
-            $tries = count($ids);
-
-            do {
-                $cursor[$key] = ($cursor[$key] + 1) % count($ids);
-                $candidate = $ids[$cursor[$key]];
-                $clash = $avoidClashes && $this->clashes($busy, $candidate, $window);
-                $tries--;
-            } while ($clash && $tries > 0);
-
-            $this->occupy($busy, $candidate, $window);
-            $entry->update(['call_sign_id' => $candidate]);
+        foreach ($displaced as $other) {
+            $this->giveFreeSign($other);
         }
     }
 
     /**
-     * Gives someone moved onto a shift another sign when the one they have is already used on it, in their roster or
-     * another group's. A pinned sign stays theirs, and so does any sign when the duplicate rule is off.
+     * Who works which shift on a version, to tell {@see planChanged()} how it was before a change.
+     *
+     * @return Collection<int, string> «employee|date|shift» of each.
      */
-    public function avoidClash(RosterEntry $entry): void
+    public function shiftsOn(RosterVersion $version): Collection
     {
-        if (! $entry->isWorking() || $entry->call_sign_id === null || ! $this->settings->get('call_sign_duplicate_rule')
-            || EmployeeCallSignPin::query()->where('employee_id', $entry->employee_id)->where('enabled', true)->exists()) {
+        return $version->entries()->working()->toBase()->get(['employee_id', 'work_date', 'shift_type_id'])
+            ->map(fn (object $entry): string => $entry->employee_id.'|'.substr((string) $entry->work_date, 0, 10).'|'.$entry->shift_type_id);
+    }
+
+    /**
+     * Plans the signs of a draft after a change to it. Everyone keeps theirs, except where someone left a shift and took
+     * a fixed sign away: whoever has an extra one there gets it.
+     *
+     * @param  Collection<int, string>  $before  Its {@see shiftsOn()} before the change.
+     */
+    public function planChanged(RosterVersion $version, Collection $before): void
+    {
+        $this->plan($version, onlyMissing: true);
+
+        $after = $this->shiftsOn($version);
+        $changed = $before->diff($after)->merge($after->diff($before))
+            ->map(fn (string $shift): string => substr($shift, strpos($shift, '|') + 1))
+            ->unique();
+
+        foreach ($changed as $shift) {
+            [$date, $shiftTypeId] = explode('|', $shift);
+            $this->fillFixed($version, $date, (int) $shiftTypeId);
+        }
+    }
+
+    /**
+     * Spreads the signs again over several rosters together, the largest group first, so the extra signs go to whoever
+     * joins it on a shift. On a roster that was approved before, the shifts that
+     * already started keep the signs they were worked under.
+     *
+     * @param  iterable<RosterVersion>  $versions
+     */
+    public function replan(iterable $versions): void
+    {
+        DB::transaction(function () use ($versions): void {
+            $drafts = collect($versions)
+                ->reject(fn (RosterVersion $version): bool => $version->isApproved())
+                ->sortByDesc(fn (RosterVersion $version): int => $version->entries()->distinct()->count('employee_id'));
+
+            // All of them are cleared first, so no group is kept from a sign that another one is about to give up.
+            foreach ($drafts as $draft) {
+                $draft->entries()
+                    ->working()
+                    ->when($draft->roster->publishedVersion() !== null, fn ($entries) => $entries->where('starts_at', '>', now()->toDateTimeString()))
+                    ->update(['call_sign_id' => null]);
+            }
+
+            foreach ($drafts as $draft) {
+                $this->plan($draft, onlyMissing: true);
+                $this->audit->record(action: 'call_sign.replan', subject: $draft);
+            }
+        });
+    }
+
+    /**
+     * Ends a repeated sign on the shift someone was moved onto, in their roster or another group's. The one moved gets
+     * another sign, unless it is pinned to them or $keeps is set: then whoever else has it does.
+     */
+    public function avoidClash(RosterEntry $entry, bool $keeps = false): void
+    {
+        if (! $entry->isWorking() || $entry->call_sign_id === null || ! $this->avoidsClashes()) {
             return;
         }
 
-        $date = $entry->work_date->toDateString();
-        $day = CarbonImmutable::parse($date);
+        $sign = (int) $entry->call_sign_id;
+        $pins = $this->pins();
+        $holders = $this->sameShift($entry)->filter(fn (RosterEntry $other): bool => (int) $other->call_sign_id === $sign);
 
-        $taken = RosterEntry::query()
-            ->whereIn('roster_version_id', [...$this->selection->newest($day, $day)[$date], $entry->roster_version_id])
+        if ($holders->isEmpty()) {
+            return;
+        }
+
+        if (($keeps || $pins->get($entry->employee_id) === $sign)
+            && $holders->every(fn (RosterEntry $holder): bool => $this->givesWay($holder, $sign, $pins))) {
+            $holders->each($this->giveFreeSign(...));
+
+            return;
+        }
+
+        $this->giveFreeSign($entry);
+    }
+
+    /**
+     * Pins a sign to someone, or keeps it for them unused when $enabled is false. Two people of one group work the same
+     * shifts, so they cannot both have it.
+     */
+    public function pin(Employee $employee, CallSign $callSign, bool $enabled = true): EmployeeCallSignPin
+    {
+        $group = $enabled && $this->avoidsClashes() ? $employee->groupOn(CarbonImmutable::today()) : null;
+
+        $owner = $group === null ? null : Employee::query()
+            ->whereKeyNot($employee->getKey())
+            ->whereIn('id', EmployeeCallSignPin::query()->where('enabled', true)->where('call_sign_id', $callSign->getKey())->select('employee_id'))
+            ->get()
+            ->first(fn (Employee $other): bool => $other->groupOn(CarbonImmutable::today())?->is($group) ?? false);
+
+        if ($owner !== null) {
+            throw ValidationException::withMessages(['call_sign_id' => sprintf(
+                'النداء %s مثبّت لـ%s في المجموعة نفسها. اختر نداءً آخر، أو أوقف تثبيته أولاً.',
+                SheetLayout::callSignLabel($callSign->code),
+                $owner->full_name,
+            )]);
+        }
+
+        return EmployeeCallSignPin::query()->updateOrCreate(
+            ['employee_id' => $employee->getKey()],
+            ['call_sign_id' => $callSign->getKey(), 'enabled' => $enabled],
+        );
+    }
+
+    /**
+     * Who is on a shift to come without a sign on some versions, while others on them have one. Empty when no signs are
+     * in use.
+     *
+     * @param  Collection<int, RosterVersion>  $versions
+     * @return list<string> Their names.
+     */
+    public function withoutSign(Collection $versions): array
+    {
+        $entries = RosterEntry::query()
+            ->whereIn('roster_version_id', $versions->map(fn (RosterVersion $version): int => $version->getKey()))
+            ->working()
+            ->where('ends_at', '>', now()->toDateTimeString());
+
+        if ($entries->clone()->whereNotNull('call_sign_id')->doesntExist()) {
+            return [];
+        }
+
+        return Employee::withTrashed()
+            ->whereIn('id', $entries->whereNull('call_sign_id')->select('employee_id'))
+            ->orderBy('full_name')
+            ->pluck('full_name')
+            ->all();
+    }
+
+    /**
+     * Settles the pinned signs of the entries that have none settled yet, in the order they were pinned. Whoever else
+     * has one of them on a shift gives it up when they can; when they cannot, the pinned one gets another like the rest.
+     *
+     * @param  Collection<int, RosterEntry>  $entries
+     * @param  Collection<int, int>  $pins
+     * @param  array<int, int>  $settled  Sign by entry id.
+     * @param  array<int, array<int, array{entry: RosterEntry, start: int, end: int, shift: string}>>  $busy  Slots by sign.
+     * @return list<RosterEntry> Entries of other groups that gave up their sign and need another.
+     */
+    private function reservePins(Collection $entries, Collection $pins, array &$settled, array &$busy, bool $avoidClashes): array
+    {
+        $displaced = [];
+        $byEmployee = $entries->groupBy('employee_id');
+
+        foreach ($pins as $employeeId => $sign) {
+            foreach ($byEmployee->get($employeeId, []) as $entry) {
+                if (isset($settled[$entry->getKey()])) {
+                    continue;
+                }
+
+                $slot = $this->slot($entry);
+                $holders = array_column($avoidClashes ? $this->holders($busy, $sign, $slot) : [], 'entry');
+
+                if (! collect($holders)->every(fn (RosterEntry $holder): bool => $this->givesWay($holder, $sign, $pins))) {
+                    continue;
+                }
+
+                foreach ($holders as $holder) {
+                    unset($settled[$holder->getKey()]);
+
+                    if ($holder->roster_version_id !== $entry->roster_version_id) {
+                        $displaced[] = $holder;
+                    }
+                }
+
+                $settled[$entry->getKey()] = $sign;
+                $busy[$sign] = [
+                    ...array_filter($busy[$sign] ?? [], fn (array $taken): bool => ! in_array($taken['entry'], $holders, true)),
+                    $slot,
+                ];
+            }
+        }
+
+        return $displaced;
+    }
+
+    /**
+     * An entry with its times as plain numbers, because every sign is compared with many of them.
+     *
+     * @return array{entry: RosterEntry, start: int, end: int, shift: string}
+     */
+    private function slot(RosterEntry $entry): array
+    {
+        return [
+            'entry' => $entry,
+            'start' => $entry->starts_at->getTimestamp(),
+            'end' => $entry->ends_at->getTimestamp(),
+            'shift' => $this->shiftKey($entry),
+        ];
+    }
+
+    /**
+     * Whoever has a sign while an entry is on shift: at any overlapping time in its own roster, and on the same shift in
+     * another group's.
+     *
+     * @param  array<int, array<int, array{entry: RosterEntry, start: int, end: int, shift: string}>>  $busy  Slots by sign.
+     * @param  array{entry: RosterEntry, start: int, end: int, shift: string}  $slot
+     * @return array<int, array{entry: RosterEntry, start: int, end: int, shift: string}>
+     */
+    private function holders(array $busy, int $sign, array $slot): array
+    {
+        return array_filter($busy[$sign] ?? [], fn (array $taken): bool => $taken['shift'] === $slot['shift']
+            || ($taken['start'] < $slot['end'] && $taken['end'] > $slot['start']
+                && $taken['entry']->roster_version_id === $slot['entry']->roster_version_id));
+    }
+
+    /**
+     * Whether someone can be given another sign than the one they have: not on an approved roster, not after working the
+     * shift with it, and not when it is pinned to them.
+     *
+     * @param  Collection<int, int>  $pins
+     */
+    private function givesWay(RosterEntry $holder, int $sign, Collection $pins): bool
+    {
+        return ! $holder->version->isApproved()
+            && $pins->get($holder->employee_id) !== $sign
+            && CallSignUsage::query()
+                ->where('employee_id', $holder->employee_id)
+                ->where('work_group_id', $holder->version->roster->work_group_id)
+                ->whereDate('work_date', $holder->work_date->toDateString())
+                ->doesntExist();
+    }
+
+    /** Gives an entry the first sign that nobody on its shift has, or none when they are all taken. */
+    private function giveFreeSign(RosterEntry $entry): void
+    {
+        $taken = $this->sameShift($entry)->map(fn (RosterEntry $other): int => (int) $other->call_sign_id)->all();
+        $signs = [...$this->fixedSigns(), ...$this->rotation($entry->version->roster->work_group_id), ...$this->activeSigns()];
+
+        $entry->update(['call_sign_id' => Arr::first($signs, fn (int $id): bool => ! in_array($id, $taken, true))]);
+    }
+
+    /** Gives the fixed signs that nobody has on a shift to come to those on it with an extra one, when they can change. */
+    private function fillFixed(RosterVersion $version, string $date, int $shiftTypeId): void
+    {
+        $fixed = $this->fixedSigns();
+
+        if ($fixed === [] || ! $this->avoidsClashes()) {
+            return;
+        }
+
+        $onShift = $this->onShift($version, $date, $shiftTypeId);
+        $free = array_values(array_diff($fixed, $onShift->pluck('call_sign_id')->all()));
+        $pins = $this->pins();
+
+        $onShift
+            ->filter(fn (RosterEntry $entry): bool => ! in_array((int) $entry->call_sign_id, $fixed, true)
+                && $entry->starts_at->isFuture()
+                && $this->givesWay($entry, (int) $entry->call_sign_id, $pins))
+            ->take(count($free))
+            ->values()
+            ->each(fn (RosterEntry $entry, int $index) => $entry->update(['call_sign_id' => $free[$index]]));
+    }
+
+    /** @return Collection<int, RosterEntry> Everyone else on an entry's shift who has a sign, as {@see onShift()} finds them. */
+    private function sameShift(RosterEntry $entry): Collection
+    {
+        return $this->onShift($entry->version, $entry->work_date->toDateString(), (int) $entry->shift_type_id)
+            ->reject(fn (RosterEntry $other): bool => $other->is($entry));
+    }
+
+    /**
+     * Everyone on a shift who has a sign, in a version and in the other groups' rosters. Another version of the same
+     * roster has the same people again, so it is left out.
+     *
+     * @return Collection<int, RosterEntry>
+     */
+    private function onShift(RosterVersion $version, string $date, int $shiftTypeId): Collection
+    {
+        $day = CarbonImmutable::parse($date);
+        $groupId = $version->roster->work_group_id;
+
+        return RosterEntry::query()
+            ->where(fn ($entries) => $entries
+                ->where('roster_version_id', $version->getKey())
+                ->orWhere(fn ($others) => $others
+                    ->whereIn('roster_version_id', $this->selection->newest($day, $day)[$date])
+                    ->whereHas('version.roster', fn ($roster) => $roster->where('work_group_id', '!=', $groupId))))
             ->whereDate('work_date', $date)
-            ->where('shift_type_id', $entry->shift_type_id)
-            ->whereKeyNot($entry->getKey())
+            ->where('shift_type_id', $shiftTypeId)
             ->working()
             ->whereNotNull('call_sign_id')
-            ->pluck('call_sign_id')
-            ->map(fn (mixed $id): int => (int) $id)
-            ->all();
+            ->with('version.roster')
+            ->get();
+    }
 
-        if (! in_array((int) $entry->call_sign_id, $taken, true)) {
-            return;
+    /**
+     * Those of the other groups who have a sign on the same shifts on the same days as some entries.
+     *
+     * @param  Collection<int, RosterEntry>  $entries
+     * @return Collection<int, RosterEntry>
+     */
+    private function besides(Collection $entries, int $groupId): Collection
+    {
+        $shifts = $entries->map($this->shiftKey(...))->flip();
+        $dates = $entries->map(fn (RosterEntry $entry): string => $entry->work_date->toDateString());
+        $versions = $this->selection->newest(CarbonImmutable::parse($dates->min()), CarbonImmutable::parse($dates->max()));
+
+        return RosterEntry::query()
+            ->whereIn('roster_version_id', array_unique(array_merge(...array_values($versions))))
+            ->whereHas('version.roster', fn ($roster) => $roster->where('work_group_id', '!=', $groupId))
+            ->working()
+            ->whereNotNull('call_sign_id')
+            ->with('version.roster')
+            ->get()
+            ->filter(fn (RosterEntry $entry): bool => $shifts->has($this->shiftKey($entry))
+                && in_array($entry->roster_version_id, $versions[$entry->work_date->toDateString()], true));
+    }
+
+    private function shiftKey(RosterEntry $entry): string
+    {
+        return $entry->work_date->toDateString().'|'.$entry->shift_type_id;
+    }
+
+    /** @return Collection<int, int> The signs in force for one person each, by employee id, in the order they were pinned. */
+    private function pins(): Collection
+    {
+        return EmployeeCallSignPin::query()
+            ->where('enabled', true)
+            ->orderBy('id')
+            ->pluck('call_sign_id', 'employee_id')
+            ->map(fn (mixed $id): int => (int) $id);
+    }
+
+    private function avoidsClashes(): bool
+    {
+        return (bool) $this->settings->get('call_sign_duplicate_rule');
+    }
+
+    /**
+     * The next position in the rotation whose sign is free, or null when none is.
+     *
+     * @param  list<int>  $ids
+     * @param  callable(int): bool  $isFree
+     */
+    private function nextPosition(array $ids, int $after, callable $isFree): ?int
+    {
+        $total = count($ids);
+
+        for ($step = 1; $step <= $total; $step++) {
+            $position = ($after + $step) % $total;
+
+            if ($isFree($ids[$position])) {
+                return $position;
+            }
         }
 
-        $free = collect($this->rotation($entry->version->roster->work_group_id))
-            ->merge(CallSign::query()->where('is_active', true)->orderBy('sort_order')->orderBy('id')->pluck('id'))
-            ->first(fn (int $id): bool => ! in_array($id, $taken, true));
-
-        if ($free !== null) {
-            $entry->update(['call_sign_id' => $free]);
-        }
+        return null;
     }
 
     /**
@@ -176,33 +501,39 @@ class CallSigns
         $sequence = CallSignSequence::query()->where('work_group_id', $groupId)->with('items')->first();
         $ids = $sequence?->items->pluck('call_sign_id')->values()->all() ?? [];
 
-        return $ids !== []
-            ? $ids
-            : CallSign::query()->where('is_active', true)->orderBy('sort_order')->orderBy('id')->pluck('id')->all();
+        return $ids !== [] ? $ids : $this->activeSigns();
+    }
+
+    /** @return list<int> The signs in use that are on every shift, in the listed order. */
+    private function fixedSigns(): array
+    {
+        return CallSign::query()->where('is_active', true)->where('is_fixed', true)->orderBy('sort_order')->orderBy('id')->pluck('id')->all();
     }
 
     /**
-     * @param  array<int, list<array{0: CarbonImmutable, 1: CarbonImmutable}>>  $busy
-     * @param  array{0: CarbonImmutable, 1: CarbonImmutable}  $window
+     * The last day each of the people on some entries worked under a sign that is not fixed. Nobody when none are fixed.
+     *
+     * @param  Collection<int, RosterEntry>  $entries
+     * @param  list<int>  $fixed
+     * @return array<int, string> Date by employee id.
      */
-    private function occupy(array &$busy, int $callSignId, array $window): void
+    private function lastExtraSigns(Collection $entries, array $fixed): array
     {
-        $busy[$callSignId][] = $window;
+        return $fixed === [] ? [] : CallSignUsage::query()
+            ->whereIn('employee_id', $entries->pluck('employee_id')->unique())
+            ->whereNotIn('call_sign_id', $fixed)
+            ->groupBy('employee_id')
+            ->selectRaw('employee_id, max(work_date) as last_day')
+            ->toBase()
+            ->pluck('last_day', 'employee_id')
+            ->map(fn (string $day): string => substr($day, 0, 10))
+            ->all();
     }
 
-    /**
-     * @param  array<int, list<array{0: CarbonImmutable, 1: CarbonImmutable}>>  $busy
-     * @param  array{0: CarbonImmutable, 1: CarbonImmutable}  $window
-     */
-    private function clashes(array $busy, int $callSignId, array $window): bool
+    /** @return list<int> Every sign in use, in the listed order. */
+    private function activeSigns(): array
     {
-        foreach ($busy[$callSignId] ?? [] as [$start, $end]) {
-            if ($start->lt($window[1]) && $end->gt($window[0])) {
-                return true;
-            }
-        }
-
-        return false;
+        return CallSign::query()->where('is_active', true)->orderBy('sort_order')->orderBy('id')->pluck('id')->all();
     }
 
     /**
@@ -268,15 +599,14 @@ class CallSigns
             throw ValidationException::withMessages(['reason' => 'اكتب سبب تغيير النداء.']);
         }
 
-        if ((bool) $this->settings->get('call_sign_duplicate_rule')) {
-            $clash = RosterEntry::query()
-                ->where('roster_version_id', $entry->roster_version_id)
+        if ($this->avoidsClashes()) {
+            $clash = $entry->version->entries()
                 ->where('call_sign_id', $callSign->getKey())
-                ->where('id', '!=', $entry->getKey())
+                ->whereKeyNot($entry->getKey())
                 ->working()
                 ->where('starts_at', '<', $entry->ends_at)
                 ->where('ends_at', '>', $entry->starts_at)
-                ->exists();
+                ->exists() || $this->sameShift($entry)->contains('call_sign_id', $callSign->getKey());
 
             if ($clash) {
                 throw ValidationException::withMessages(['call_sign' => 'هذا النداء مستخدم في نوبة متزامنة.']);

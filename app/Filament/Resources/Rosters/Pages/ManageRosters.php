@@ -20,10 +20,12 @@ use Filament\Forms\Components\Toggle;
 use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ManageRecords;
+use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
+use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -38,6 +40,11 @@ class ManageRosters extends ManageRecords
     private const NEXT_MONTH = 'next';
 
     private const OTHER_PERIOD = 'other';
+
+    /** Every group on the cycle set for it, or all of them on one. */
+    private const OWN_CYCLES = 'own';
+
+    private const ONE_CYCLE = 'one';
 
     protected function getHeaderActions(): array
     {
@@ -82,8 +89,7 @@ class ManageRosters extends ManageRecords
                         ->label('ما سيشمله الجدول')
                         ->hiddenLabel()
                         ->content(fn (Get $get): string => $this->overview($get('period_start'), $get('period_end'))),
-                    Section::make('نوبة كل مجموعة في أول يوم')
-                        ->description('رُتبت حسب دورتها الحالية. غيّرها إن أردت، وتكمل بقية الأيام على الدورة.')
+                    Section::make('نمط الدوام')
                         ->compact()
                         ->schema($this->arrangementFields()),
                     Toggle::make('replace_drafts')
@@ -99,7 +105,9 @@ class ManageRosters extends ManageRecords
                         // One transaction, so a refused period also leaves the groups where they were.
                         $result = DB::transaction(function () use ($data, $from, $to): array {
                             $rotation = app(GroupRotation::class);
-                            $notes = $rotation->arrange($this->cycleKey($data['cycle'] ?? $rotation->defaultCycle()), $data['places'] ?? [], $from, $to, auth()->user());
+                            $notes = ($data['arrangement'] ?? self::ONE_CYCLE) === self::OWN_CYCLES
+                                ? $rotation->keepOwn($from, $to, auth()->user())
+                                : $rotation->arrange($this->cycleKey($data['cycle'] ?? $rotation->defaultCycle()), $data['places'] ?? [], $from, $to, auth()->user());
                             $result = app(RosterGenerator::class)->generateAll($from, $to, auth()->user(), (bool) ($data['replace_drafts'] ?? false));
 
                             if ($result['created'] + $result['added'] === 0) {
@@ -130,9 +138,9 @@ class ManageRosters extends ManageRecords
 
     /**
      * What the window opens on: from the day after the last roster, or from today, to the end of that month, with each
-     * group where its cycle has it.
+     * group on its own cycle, where that has it.
      *
-     * @return array{period: string, period_start: string, period_end: string, cycle: int|string, places: array<int, int>, replace_drafts: bool}
+     * @return array{period: string, period_start: string, period_end: string, arrangement: string, cycle: int|string, places: array<int, int>, replace_drafts: bool}
      */
     private function suggestion(): array
     {
@@ -148,6 +156,7 @@ class ManageRosters extends ManageRecords
             },
             'period_start' => $from->toDateString(),
             'period_end' => $from->endOfMonth()->toDateString(),
+            'arrangement' => $rotation->hasOwn() ? self::OWN_CYCLES : self::ONE_CYCLE,
             'cycle' => $cycle,
             'places' => $rotation->places($cycle, $from),
             'replace_drafts' => false,
@@ -180,23 +189,40 @@ class ManageRosters extends ManageRecords
         $this->fillPlaces($get, $set);
     }
 
-    /** @return list<Select|Grid> The cycle when there is more than one, and each group's place on the first day. */
+    /**
+     * Whether each group keeps its own cycle, which is shown, or all of them go on one: the cycle when there is more
+     * than one, and each group's place on the first day.
+     *
+     * @return list<Component>
+     */
     private function arrangementFields(): array
     {
         $rotation = app(GroupRotation::class);
         $cycles = $rotation->cycles();
         $cycle = $rotation->defaultCycle();
+        $isOne = fn (Get $get): bool => $get('arrangement') === self::ONE_CYCLE;
 
         return [
+            ToggleButtons::make('arrangement')
+                ->label('نمط الدوام')
+                ->hiddenLabel()
+                ->options([self::OWN_CYCLES => 'نمط كل مجموعة', self::ONE_CYCLE => 'نمط واحد للكل'])
+                ->inline()
+                ->live()
+                ->visible($rotation->hasOwn()),
+            Placeholder::make('own_cycles')
+                ->label('أول يوم لكل مجموعة على نمطها')
+                ->content(fn (Get $get): View => view('filament.rosters.own-cycles', ['groups' => $rotation->own($this->firstDay($get))]))
+                ->visible(fn (Get $get): bool => ! $isOne($get)),
             Select::make('cycle')
-                ->label('الدورة')
+                ->label('النمط')
                 ->options($cycles)
                 ->selectablePlaceholder(false)
                 ->live()
                 ->afterStateUpdated(fn (Get $get, Set $set) => $this->fillPlaces($get, $set))
-                ->visible(count($cycles) > 1)
+                ->visible(fn (Get $get): bool => $isOne($get) && count($cycles) > 1)
                 ->required(),
-            Grid::make(['default' => 2, 'sm' => 3])->schema($rotation->groups()
+            Grid::make(['default' => 2, 'sm' => 3])->visible($isOne)->schema($rotation->groups()
                 ->map(fn (WorkGroup $group): Select => Select::make('places.'.$group->getKey())
                     ->label($group->name)
                     ->options(fn (Get $get): array => $rotation->placeOptions($this->cycleKey($get('cycle') ?? $cycle)))
@@ -204,16 +230,24 @@ class ManageRosters extends ManageRecords
                     ->required())
                 ->values()
                 ->all()),
+            Placeholder::make('places_hint')
+                ->hiddenLabel()
+                ->content('هذه نوبة كل مجموعة في أول يوم، وتكمل بقية الأيام على النمط.')
+                ->visible($isOne),
         ];
+    }
+
+    private function firstDay(Get $get): CarbonImmutable
+    {
+        return filled($get('period_start')) ? CarbonImmutable::parse($get('period_start'))->startOfDay() : CarbonImmutable::today();
     }
 
     /** Shows where the groups already are on the chosen first day, under the chosen cycle. */
     private function fillPlaces(Get $get, Set $set): void
     {
         $rotation = app(GroupRotation::class);
-        $from = filled($get('period_start')) ? CarbonImmutable::parse($get('period_start'))->startOfDay() : CarbonImmutable::today();
 
-        foreach ($rotation->places($this->cycleKey($get('cycle') ?? $rotation->defaultCycle()), $from) as $groupId => $place) {
+        foreach ($rotation->places($this->cycleKey($get('cycle') ?? $rotation->defaultCycle()), $this->firstDay($get)) as $groupId => $place) {
             $set('places.'.$groupId, $place);
         }
     }

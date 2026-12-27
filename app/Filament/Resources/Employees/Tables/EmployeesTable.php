@@ -9,7 +9,6 @@ use App\Filament\Resources\LeaveBalances\LeaveBalanceResource;
 use App\Models\CallSign;
 use App\Models\CallSignUsage;
 use App\Models\Employee;
-use App\Models\EmployeeCallSignPin;
 use App\Models\PatternVersion;
 use App\Models\WorkGroup;
 use App\Services\CallSigns;
@@ -154,12 +153,19 @@ class EmployeesTable
                             Toggle::make('enabled')->label('التثبيت مفعّل')->default(true),
                         ])
                         ->action(function (Employee $record, array $data): void {
-                            EmployeeCallSignPin::query()->updateOrCreate(
-                                ['employee_id' => $record->getKey()],
-                                ['call_sign_id' => $data['call_sign_id'], 'enabled' => (bool) $data['enabled']],
-                            );
+                            try {
+                                app(CallSigns::class)->pin($record, CallSign::query()->findOrFail($data['call_sign_id']), (bool) $data['enabled']);
+                            } catch (ValidationException $exception) {
+                                Notification::make()->title('لم يُثبَّت النداء')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
 
-                            Notification::make()->title('تم حفظ تثبيت النداء')->success()->send();
+                                return;
+                            }
+
+                            Notification::make()
+                                ->title('تم حفظ تثبيت النداء')
+                                ->body('يُطبَّق على الجداول الجديدة. لتطبيقه على جدول موجود افتحه، ثم «المزيد»، ثم «توزيع النداءات من جديد».')
+                                ->success()
+                                ->send();
                         }),
                     Action::make('callSignHistory')
                         ->label('سجل النداءات')

@@ -20,11 +20,11 @@ class DailySheetPdf
     }
 
     /**
-     * Renders the seven days from the given day as one Arabic PDF, one day to a page.
+     * Renders the days from one day to another as one Arabic PDF, one day to a page.
      */
-    public function renderWeek(CarbonImmutable $from, bool $withOff = false): string
+    public function renderBetween(CarbonImmutable $from, CarbonImmutable $to, bool $withOff = false): string
     {
-        return $this->toPdf(View::make('reports.daily-sheet-week', ['sheets' => $this->sheet->week($from), 'withOff' => $withOff])->render());
+        return $this->toPdf(View::make('reports.daily-sheet-days', ['sheets' => $this->sheet->between($from, $to), 'withOff' => $withOff])->render());
     }
 
     private function toPdf(string $html): string

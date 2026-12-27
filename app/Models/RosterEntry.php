@@ -23,8 +23,11 @@ class RosterEntry extends Model
 
     public const STATUS_COVER = 'cover';
 
-    /** The name the cycle gives its last day off. It is not a leave anyone took. */
-    public const CYCLE_DAY_OFF = 'إجازة';
+    /** The first day off after the shifts. */
+    public const REST = 'راحة';
+
+    /** The days off that follow it. They are the cycle's own, not a leave anyone took. */
+    public const CYCLE_DAY_OFF = 'إجازة شفت';
 
     public const SOURCE_PATTERN = 'pattern';
 
@@ -136,7 +139,7 @@ class RosterEntry extends Model
         return match ($this->stateKey()) {
             self::STATUS_LEAVE => $this->leaveTaken()?->leaveType->label() ?? 'إجازة',
             self::STATUS_ABSENT => 'غياب',
-            self::STATUS_OFF => $this->off_label ?? 'راحة',
+            self::STATUS_OFF => $this->off_label ?? self::REST,
             default => $this->shiftType->name,
         };
     }
@@ -147,9 +150,9 @@ class RosterEntry extends Model
         return match ($this->stateKey()) {
             self::STATUS_LEAVE => $this->leaveTaken()?->leaveType->shortLabel() ?? 'إجازة',
             self::STATUS_ABSENT => 'غ',
-            self::STATUS_OFF => match ($this->off_label ?? 'راحة') {
-                'راحة' => 'ر',
-                'إجازة' => 'ج',
+            self::STATUS_OFF => match ($this->off_label ?? self::REST) {
+                self::REST => 'ر',
+                self::CYCLE_DAY_OFF => 'ج',
                 default => mb_substr((string) $this->off_label, 0, 3),
             },
             default => $this->shiftType->shortLabel(),

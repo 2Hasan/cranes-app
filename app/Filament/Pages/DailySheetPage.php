@@ -18,6 +18,7 @@ use BackedEnum;
 use Carbon\CarbonImmutable;
 use Carbon\Exceptions\InvalidFormatException;
 use Filament\Actions\Action;
+use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Collection;
@@ -27,7 +28,7 @@ use Livewire\Attributes\Url;
 use UnitEnum;
 
 /**
- * The day's sheet, or the week's, built to be shared. What is shared is always the approved schedule. Editing here
+ * The sheet of a day, a week or the days between two dates, built to be shared. What is shared is always the approved schedule. Editing here
  * changes drafts, started from the approved rosters when needed, and they show here once they are approved.
  */
 class DailySheetPage extends Page
@@ -35,6 +36,9 @@ class DailySheetPage extends Page
     use ApprovesRosterChanges;
     use EditsRosterEntries;
     use WritesDayNotes;
+
+    /** The most days a chosen range holds. */
+    private const MOST_DAYS = 31;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedDocumentText;
 
@@ -52,7 +56,11 @@ class DailySheetPage extends Page
     #[Url(as: 'day')]
     public string $dayDate = '';
 
-    /** 'day' shows the chosen date; 'week' shows the seven days from it, one sheet under the other. */
+    /** The last day of a chosen range, as Y-m-d. The other ways to show the sheet do not use it. */
+    #[Url(as: 'to')]
+    public string $lastDate = '';
+
+    /** 'day' shows the chosen date, 'week' the seven days from it and 'range' those up to the last date, one sheet under the other. */
     #[Url(as: 'view')]
     public string $mode = 'day';
 
@@ -73,24 +81,44 @@ class DailySheetPage extends Page
     public function mount(): void
     {
         $this->dayDate = $this->day()->toDateString();
+        $this->lastDate = $this->mode === 'range' ? $this->lastDay()->toDateString() : '';
     }
 
-    /** An emptied or unreadable date goes back to today. */
+    /** A range starts on the days that were on show. */
+    public function updatingMode(string $mode): void
+    {
+        $this->lastDate = $mode === 'range' ? $this->lastDay()->toDateString() : '';
+    }
+
+    /** An emptied or unreadable date goes back to today. The last day of a range follows its first one. */
     public function updatedDayDate(): void
     {
         $this->dayDate = $this->day()->toDateString();
+
+        if ($this->mode === 'range') {
+            $this->warnOfLongRange();
+            $this->lastDate = $this->lastDay()->toDateString();
+        }
+    }
+
+    /** The first day of a range follows its last one. */
+    public function updatedLastDate(): void
+    {
+        $this->warnOfLongRange();
+
+        $last = $this->read($this->lastDate) ?? $this->day();
+        $this->dayDate = $this->day()->min($last)->max($last->subDays(self::MOST_DAYS - 1))->toDateString();
+        $this->lastDate = $last->toDateString();
     }
 
     /**
-     * The sheets on the page: the chosen day, or the seven days from it in week mode.
+     * The sheet of each day on show.
      *
      * @return list<array<string, mixed>>
      */
     public function sheets(): array
     {
-        return $this->mode === 'week'
-            ? app(DailySheet::class)->week($this->day(), $this->editing)
-            : [app(DailySheet::class)->build($this->day(), $this->editing)];
+        return app(DailySheet::class)->between($this->day(), $this->lastDay(), $this->editing);
     }
 
     /**
@@ -125,15 +153,15 @@ class DailySheetPage extends Page
     /** The days shown, in words. */
     public function dayLabel(): string
     {
-        return $this->mode === 'week'
+        return $this->day()->lt($this->lastDay())
             ? $this->day()->format('j/n').' – '.$this->lastDay()->format('j/n/Y')
             : $this->day()->locale('ar')->translatedFormat('l').' '.$this->day()->format('j/n/Y');
     }
 
-    /** The name the picture and the PDF carry: the date, or the first and last day of the week. */
+    /** The name the pictures and the PDF carry: the date, or the first and last day. */
     public function shareLabel(): string
     {
-        return $this->mode === 'week'
+        return $this->day()->lt($this->lastDay())
             ? $this->day()->toDateString().'_'.$this->lastDay()->toDateString()
             : $this->day()->toDateString();
     }
@@ -177,8 +205,8 @@ class DailySheetPage extends Page
                 ->color('gray')
                 ->visible(fn (): bool => ! $this->editing)
                 ->action(fn () => response()->streamDownload(function (): void {
-                    echo $this->mode === 'week'
-                        ? app(DailySheetPdf::class)->renderWeek($this->day(), $this->withOff)
+                    echo $this->day()->lt($this->lastDay())
+                        ? app(DailySheetPdf::class)->renderBetween($this->day(), $this->lastDay(), $this->withOff)
                         : app(DailySheetPdf::class)->render($this->day(), $this->withOff);
                 }, 'daily-sheet-'.$this->shareLabel().'.pdf', ['Content-Type' => 'application/pdf'])),
             Action::make('note')
@@ -205,15 +233,32 @@ class DailySheetPage extends Page
 
     private function day(): CarbonImmutable
     {
-        try {
-            return CarbonImmutable::parse($this->dayDate === '' ? 'today' : $this->dayDate)->startOfDay();
-        } catch (InvalidFormatException) {
-            return CarbonImmutable::today();
-        }
+        return $this->read($this->dayDate) ?? CarbonImmutable::today();
     }
 
     private function lastDay(): CarbonImmutable
     {
-        return $this->mode === 'week' ? $this->day()->addDays(6) : $this->day();
+        return match ($this->mode) {
+            'week' => $this->day()->addDays(6),
+            'range' => ($this->read($this->lastDate) ?? $this->day())->max($this->day())->min($this->day()->addDays(self::MOST_DAYS - 1)),
+            default => $this->day(),
+        };
+    }
+
+    /** The day a date stands for, or null when it is empty or unreadable. */
+    private function read(string $date): ?CarbonImmutable
+    {
+        try {
+            return $date === '' ? null : CarbonImmutable::parse($date)->startOfDay();
+        } catch (InvalidFormatException) {
+            return null;
+        }
+    }
+
+    private function warnOfLongRange(): void
+    {
+        if ($this->read($this->lastDate)?->gte($this->day()->addDays(self::MOST_DAYS))) {
+            Notification::make()->title('أقصى فترة '.self::MOST_DAYS.' يوماً')->warning()->send();
+        }
     }
 }

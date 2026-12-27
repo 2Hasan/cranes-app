@@ -23,8 +23,8 @@ class TireEditDeleteTest extends TestCase
     {
         [$traffic, $fursiya, $owner, $user, $stock] = $this->setup_();
         $stock->addIntake($traffic, $owner, 1500, Carbon::parse('2026-11-01'), null, $user);
-        $transfer = $stock->transfer($traffic, $fursiya, $owner, 100, 'أحمد', now(), null, $user);
-        $stock->recordReturn($transfer, 60, 10, $this->bringers(), now(), $user);
+        $transfer = $stock->transfer($traffic, $fursiya, $owner, 100, $this->carriers(), now(), null, $user);
+        $stock->recordReturn($transfer, 60, 10, $this->carriers(), now(), $user);
 
         $stock->deleteTransfer($transfer);
 
@@ -38,7 +38,7 @@ class TireEditDeleteTest extends TestCase
         [$traffic, $fursiya, $owner, $user, $stock] = $this->setup_();
         $intake = $stock->addIntake($traffic, $owner, 100, Carbon::parse('2026-11-01'), null, $user);
         $intakeId = $intake->getKey();
-        $stock->transfer($traffic, $fursiya, $owner, 100, 'أحمد', now(), null, $user);
+        $stock->transfer($traffic, $fursiya, $owner, 100, $this->carriers(), now(), null, $user);
 
         try {
             $stock->deleteIntake($intake);
@@ -53,21 +53,21 @@ class TireEditDeleteTest extends TestCase
     {
         [$traffic, $fursiya, $owner, $user, $stock] = $this->setup_();
         $stock->addIntake($traffic, $owner, 100, Carbon::parse('2026-11-01'), null, $user);
-        $transfer = $stock->transfer($traffic, $fursiya, $owner, 50, 'أحمد', now(), null, $user);
-        $stock->recordReturn($transfer, 30, 0, $this->bringers(), now(), $user);
+        $transfer = $stock->transfer($traffic, $fursiya, $owner, 50, $this->carriers(), now(), null, $user);
+        $stock->recordReturn($transfer, 30, 0, $this->carriers(), now(), $user);
 
         $this->expectException(ValidationException::class);
 
-        $stock->updateTransfer($transfer, $traffic, $fursiya, $owner, 20, 'أحمد', now(), null);
+        $stock->updateTransfer($transfer, $traffic, $fursiya, $owner, 20, $this->carriers(), now(), null);
     }
 
     public function test_editing_a_transfer_changes_both_balances(): void
     {
         [$traffic, $fursiya, $owner, $user, $stock] = $this->setup_();
         $stock->addIntake($traffic, $owner, 100, Carbon::parse('2026-11-01'), null, $user);
-        $transfer = $stock->transfer($traffic, $fursiya, $owner, 20, 'أحمد', now(), null, $user);
+        $transfer = $stock->transfer($traffic, $fursiya, $owner, 20, $this->carriers(), now(), null, $user);
 
-        $stock->updateTransfer($transfer, $traffic, $fursiya, $owner, 40, 'أحمد', now(), null);
+        $stock->updateTransfer($transfer, $traffic, $fursiya, $owner, 40, $this->carriers(), now(), null);
 
         $this->assertSame(60, $stock->balance($traffic, $owner));
         $this->assertSame(40, $stock->balance($fursiya, $owner));
@@ -77,12 +77,12 @@ class TireEditDeleteTest extends TestCase
     {
         [$traffic, $fursiya, $owner, $user, $stock] = $this->setup_();
         $stock->addIntake($traffic, $owner, 100, Carbon::parse('2026-11-01'), null, $user);
-        $transfer = $stock->transfer($traffic, $fursiya, $owner, 20, 'أحمد', now(), null, $user);
-        $return = $stock->recordReturn($transfer, 10, 0, $this->bringers(), now(), $user);
+        $transfer = $stock->transfer($traffic, $fursiya, $owner, 20, $this->carriers(), now(), null, $user);
+        $return = $stock->recordReturn($transfer, 10, 0, $this->carriers(), now(), $user);
 
         $this->expectException(ValidationException::class);
 
-        $stock->updateReturn($return, 25, 0, $this->bringers(), now());
+        $stock->updateReturn($return, 25, 0, $this->carriers(), now());
     }
 
     public function test_editing_a_damage_adjusts_the_site_balance(): void
@@ -110,7 +110,7 @@ class TireEditDeleteTest extends TestCase
     }
 
     /** @return Collection<int, Employee> */
-    private function bringers(): Collection
+    private function carriers(): Collection
     {
         return Employee::factory()->count(1)->create();
     }

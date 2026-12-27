@@ -1,11 +1,12 @@
 {{-- What stands against the roster before it is approved. Needs: $blocks, $warnings, $changes and $isFirst (true for a
-     first approval, false for changes to an approved roster, null when nothing is being approved). --}}
+     first approval, false for changes to an approved roster, null when nothing is being approved), and $signs with
+     changes (as RosterChanges counts them). --}}
 <div class="ui-stack">
     @if ($isFirst === true)
         <p>يُعتمد جدول كل المجموعات معاً، فيظهر في جدول المشاركة ويصل إشعار للموظفين.</p>
     @elseif ($isFirst === false)
         <div>
-            <h3 class="ui-heading">التعديلات ({{ count($changes) }})</h3>
+            <h3 class="ui-heading">التعديلات ({{ count($changes) + $signs }})</h3>
             @include('filament.rosters.changes')
         </div>
     @endif

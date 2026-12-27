@@ -7,6 +7,8 @@ use App\Filament\Resources\Patterns\Pages\ManagePatterns;
 use App\Models\EmployeePatternOverride;
 use App\Models\GroupPattern;
 use App\Models\Pattern;
+use App\Models\PatternStep;
+use App\Models\RosterEntry;
 use App\Models\ShiftType;
 use App\Services\PatternAssignments;
 use BackedEnum;
@@ -19,6 +21,7 @@ use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
@@ -27,6 +30,11 @@ use UnitEnum;
 
 class PatternResource extends Resource
 {
+    /** A day of the cycle in the form is «shift:» and the shift's id, or «off:» and the name of the day off. */
+    private const SHIFT = 'shift';
+
+    private const DAY_OFF = 'off';
+
     protected static ?string $model = Pattern::class;
 
     protected static ?string $modelLabel = 'نمط دوام';
@@ -55,14 +63,15 @@ class PatternResource extends Resource
             Repeater::make('steps')
                 ->label('خطوات الدورة (الخطوة الأولى تقع في يوم التاريخ المرجعي)')
                 ->schema([
-                    Select::make('shift_type_id')
-                        ->label('النوبة')
-                        ->options(fn (): array => ShiftType::query()->where('is_active', true)->orderBy('starts_at')->pluck('name', 'id')->all())
-                        ->placeholder('راحة')
-                        ->nullable(),
+                    Select::make('kind')
+                        ->label('اليوم')
+                        ->options(fn (): array => self::dayOptions())
+                        ->live()
+                        ->required(),
                     TextInput::make('off_label')
-                        ->label('اسم الراحة')
-                        ->default('راحة')
+                        ->label('اسم اليوم')
+                        ->visible(fn (Get $get): bool => $get('kind') === self::DAY_OFF)
+                        ->required()
                         ->maxLength(40),
                 ])
                 ->columns(2)
@@ -94,10 +103,7 @@ class PatternResource extends Resource
                         'name' => $record->name,
                         'is_active' => $record->is_active,
                         'steps' => $record->versions()->orderByDesc('version_no')->first()?->steps
-                            ?->map(fn ($step): array => [
-                                'shift_type_id' => $step->shift_type_id,
-                                'off_label' => $step->off_label,
-                            ])->all() ?? [],
+                            ?->map(self::dayState(...))->all() ?? [],
                     ])
                     ->using(fn (Pattern $record, array $data): Pattern => self::save($record, $data)),
                 Action::make('deletePattern')
@@ -136,9 +142,50 @@ class PatternResource extends Resource
         return app(PatternAssignments::class)->savePattern(
             $pattern,
             $data['name'],
-            $data['steps'] ?? [],
+            array_map(self::step(...), $data['steps'] ?? []),
             (bool) ($data['is_active'] ?? true),
         );
+    }
+
+    /** @return array<string, array<string, string>> A day of the cycle: one of the shifts, or a day off by its name. */
+    private static function dayOptions(): array
+    {
+        $shifts = ShiftType::query()->where('is_active', true)->orderBy('starts_at')->pluck('name', 'id');
+
+        return [
+            'نوبة' => $shifts->mapWithKeys(fn (string $name, int $id): array => [self::SHIFT.':'.$id => $name])->all(),
+            'بلا نوبة' => [
+                self::DAY_OFF.':'.RosterEntry::REST => RosterEntry::REST,
+                self::DAY_OFF.':'.RosterEntry::CYCLE_DAY_OFF => RosterEntry::CYCLE_DAY_OFF,
+                self::DAY_OFF => 'اسم آخر',
+            ],
+        ];
+    }
+
+    /** @return array{kind: string, off_label: ?string} A saved step as the form shows it. */
+    private static function dayState(PatternStep $step): array
+    {
+        return match (true) {
+            ! $step->isOff() => ['kind' => self::SHIFT.':'.$step->shift_type_id, 'off_label' => null],
+            in_array($step->off_label ?? RosterEntry::REST, [RosterEntry::REST, RosterEntry::CYCLE_DAY_OFF], true) => [
+                'kind' => self::DAY_OFF.':'.($step->off_label ?? RosterEntry::REST),
+                'off_label' => null,
+            ],
+            default => ['kind' => self::DAY_OFF, 'off_label' => $step->off_label],
+        };
+    }
+
+    /**
+     * @param  array{kind: string, off_label?: ?string}  $day
+     * @return array{shift_type_id: ?int, off_label: ?string}
+     */
+    private static function step(array $day): array
+    {
+        [$kind, $value] = [...explode(':', $day['kind'], 2), null];
+
+        return $kind === self::SHIFT
+            ? ['shift_type_id' => (int) $value, 'off_label' => null]
+            : ['shift_type_id' => null, 'off_label' => $value ?? $day['off_label'] ?? null];
     }
 
     public static function getPages(): array

@@ -211,6 +211,22 @@ class CoverAssignmentResource extends Resource
 
                         Notification::make()->title('تم رفض التكليف')->success()->send();
                     }),
+                Action::make('delete')
+                    ->label('حذف')
+                    ->icon('heroicon-o-trash')
+                    ->color('danger')
+                    ->visible(fn (): bool => auth()->user()?->can('cover.manage') ?? false)
+                    ->requiresConfirmation()
+                    ->modalHeading(fn (CoverAssignment $record): string => 'حذف تغطية '.$record->employee->full_name)
+                    ->modalDescription(fn (CoverAssignment $record): string => $record->status === CoverAssignment::STATUS_APPROVED
+                        ? 'تُحذف التغطية من السجل ومن الجدول ومن حساب العمل الإضافي، ولا يمكن التراجع.'
+                        : 'يُحذف الطلب من السجل، ولا يمكن التراجع.')
+                    ->modalSubmitActionLabel('حذف')
+                    ->action(function (CoverAssignment $record): void {
+                        app(CoverService::class)->delete($record, auth()->user());
+
+                        Notification::make()->title('حُذفت التغطية')->success()->send();
+                    }),
             ]);
     }
 

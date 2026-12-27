@@ -7,7 +7,7 @@ use App\Enums\EmployeeStatus;
 use App\Filament\Resources\PointsUnmatched\Pages\ManagePointsUnmatched;
 use App\Models\Employee;
 use App\Models\PointsUnmatched;
-use App\Services\TireReturnPoints;
+use App\Services\TirePoints;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
@@ -97,7 +97,7 @@ class PointsUnmatchedResource extends Resource
                     ])
                     ->action(function (PointsUnmatched $record, array $data): void {
                         try {
-                            app(TireReturnPoints::class)->assign(
+                            app(TirePoints::class)->assign(
                                 $record,
                                 Employee::query()->findOrFail($data['employee_id']),
                                 auth()->user(),
@@ -120,7 +120,7 @@ class PointsUnmatchedResource extends Resource
                     ])
                     ->action(function (PointsUnmatched $record, array $data): void {
                         try {
-                            app(TireReturnPoints::class)->reject($record, auth()->user(), $data['reason']);
+                            app(TirePoints::class)->reject($record, auth()->user(), $data['reason']);
                         } catch (ValidationException $exception) {
                             Notification::make()->title('لم تُرفض العملية')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->persistent()->send();
 

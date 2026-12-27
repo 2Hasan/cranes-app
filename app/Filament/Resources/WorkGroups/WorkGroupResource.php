@@ -8,6 +8,7 @@ use App\Filament\Resources\WorkGroups\Pages\ManageWorkGroups;
 use App\Models\Employee;
 use App\Models\EmployeeGroupAssignment;
 use App\Models\GroupMinStaff;
+use App\Models\GroupPattern;
 use App\Models\PatternVersion;
 use App\Models\ShiftType;
 use App\Models\WorkGroup;
@@ -75,7 +76,7 @@ class WorkGroupResource extends Resource
         $today = now()->toDateString();
 
         return $table
-            ->query(WorkGroup::query()->withCount(['assignments as active_members' => fn (Builder $assignments) => $assignments
+            ->query(WorkGroup::query()->with(['patterns.version.pattern.versions', 'patterns.version.steps.shiftType'])->withCount(['assignments as active_members' => fn (Builder $assignments) => $assignments
                 ->whereDate('starts_on', '<=', $today)
                 ->where(fn (Builder $open) => $open->whereNull('ends_on')->orWhereDate('ends_on', '>=', $today))]))
             ->defaultSort('name')
@@ -87,6 +88,12 @@ class WorkGroupResource extends Resource
                 TextColumn::make('active_members')
                     ->label('عدد الأعضاء')
                     ->numeric(),
+                TextColumn::make('pattern')
+                    ->label('نمط الدوام')
+                    ->state(fn (WorkGroup $record): ?string => self::patternToday($record)?->version->pattern->name)
+                    ->description(fn (WorkGroup $record): ?string => self::patternText($record))
+                    ->placeholder('بلا نمط')
+                    ->wrap(),
                 IconColumn::make('is_active')
                     ->label('مفعّلة')
                     ->boolean(),
@@ -174,6 +181,12 @@ class WorkGroupResource extends Resource
                     }),
                 Action::make('pattern')
                     ->label('نمط الدوام')
+                    ->modalHeading(fn (WorkGroup $record): string => 'نمط دوام '.$record->name)
+                    ->fillForm(fn (WorkGroup $record): array => [
+                        'pattern_version_id' => self::patternToday($record)?->pattern_version_id,
+                        'anchor_date' => self::patternToday($record)?->anchor_date->toDateString(),
+                        'starts_on' => now()->toDateString(),
+                    ])
                     ->visible(fn (): bool => auth()->user()?->can('groups.manage') ?? false)
                     ->schema([
                         Select::make('pattern_version_id')
@@ -254,6 +267,33 @@ class WorkGroupResource extends Resource
             ->emptyStateHeading('لا توجد مجموعات بعد')
             ->emptyStateDescription('المجموعة فريق يعمل على النوبة نفسها، ويجمع جدول النوبات كل المجموعات. أنشئ المجموعات، ثم أضف أعضاء كل مجموعة من زر «الأعضاء».')
             ->emptyStateIcon(Heroicon::OutlinedUserGroup);
+    }
+
+    /** The cycle the group follows today, or the first one still to come. */
+    private static function patternToday(WorkGroup $group): ?GroupPattern
+    {
+        $patterns = $group->patterns->sortBy('starts_on');
+
+        return $patterns->last(fn (GroupPattern $pattern): bool => $pattern->starts_on->lte(today())) ?? $patterns->first();
+    }
+
+    /** The days of the group's cycle, then the next one it changes to, and whether its cycle was edited since. */
+    private static function patternText(WorkGroup $group): ?string
+    {
+        $today = self::patternToday($group);
+
+        if ($today === null) {
+            return null;
+        }
+
+        $next = $group->patterns->sortBy('starts_on')->first(fn (GroupPattern $pattern): bool => $pattern->starts_on->gt($today->starts_on));
+        $isOutdated = $today->version->pattern->versions->max('version_no') > $today->version->version_no;
+
+        return implode('. ', array_filter([
+            implode(' ← ', $today->version->dayNames()),
+            $next === null ? null : 'من '.$next->starts_on->format('j/n/Y').': '.$next->version->pattern->name,
+            $isOutdated ? 'عُدّل هذا النمط بعد تعيينه، ويسري تعديله على الجدول القادم' : null,
+        ]));
     }
 
     /** Members of the group today, for the removal picker. */

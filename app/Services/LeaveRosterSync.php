@@ -24,6 +24,7 @@ class LeaveRosterSync
         private RosterVersioner $versioner,
         private RosterChecker $checker,
         private RestRuleEngine $rules,
+        private CallSigns $callSigns,
     ) {}
 
     public function apply(LeaveRequest $request, User $by): void
@@ -49,8 +50,12 @@ class LeaveRosterSync
                 "إلغاء إجازة: {$request->employee->full_name}",
                 affects: fn (RosterVersion $version): bool => $this->entries($version, $request, RosterEntry::STATUS_LEAVE)->exists(),
                 change: function (RosterVersion $version) use ($request): void {
+                    $returning = $this->entries($version, $request, RosterEntry::STATUS_LEAVE)->get();
                     $this->entries($version, $request, RosterEntry::STATUS_LEAVE)->update(['status' => RosterEntry::STATUS_SCHEDULED]);
                     $this->refuseShortRest($version, $request);
+
+                    // Their call signs may have been given to others while they were away.
+                    $returning->each(fn (RosterEntry $entry) => $this->callSigns->avoidClash($entry->refresh(), keeps: true));
                 },
             );
         }

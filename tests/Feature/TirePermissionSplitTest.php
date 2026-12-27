@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Filament\Resources\Tires\Pages\ListTireTransfers;
 use App\Filament\Resources\Tires\TireTransferResource;
+use App\Models\Employee;
 use App\Models\Site;
 use App\Models\TireOwner;
 use App\Models\User;
@@ -77,7 +78,7 @@ class TirePermissionSplitTest extends TestCase
             Site::factory()->create(['name' => 'الفروسية']),
             $owner,
             10,
-            'أحمد',
+            Employee::factory()->count(1)->create(),
             Carbon::parse('2026-11-02 09:00:00'),
             null,
             $admin,
@@ -106,7 +107,7 @@ class TirePermissionSplitTest extends TestCase
             Site::factory()->create(['name' => 'الفروسية']),
             $owner,
             10,
-            'أحمد',
+            Employee::factory()->count(1)->create(),
             Carbon::parse('2026-11-02 09:00:00'),
             null,
             $admin,

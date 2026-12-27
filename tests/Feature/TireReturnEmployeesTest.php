@@ -15,7 +15,7 @@ use App\Models\TireReturn;
 use App\Models\TireTransfer;
 use App\Models\User;
 use App\Services\PointsService;
-use App\Services\TireReturnPoints;
+use App\Services\TirePoints;
 use App\Services\TireStock;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -54,7 +54,7 @@ class TireReturnEmployeesTest extends TestCase
         $from = Site::factory()->create(['name' => 'المرور']);
         $owner = TireOwner::query()->firstOrCreate(['name' => 'ملكنا']);
         app(TireStock::class)->addIntake($from, $owner, 500, Carbon::parse('2027-01-01'), null, $this->admin);
-        $this->transfer = app(TireStock::class)->transfer($from, Site::factory()->create(['name' => 'الفروسية']), $owner, 100, 'أحمد', Carbon::parse('2027-01-02 09:00'), null, $this->admin);
+        $this->transfer = app(TireStock::class)->transfer($from, Site::factory()->create(['name' => 'الفروسية']), $owner, 100, collect([Employee::factory()->create(['full_name' => 'أحمد'])]), Carbon::parse('2027-01-02 09:00'), null, $this->admin);
     }
 
     /** @param  list<Employee>  $employees */
@@ -74,7 +74,7 @@ class TireReturnEmployeesTest extends TestCase
             'returned_at' => '2027-01-03 14:00:00',
             'created_by' => $this->admin->getKey(),
         ]);
-        app(TireReturnPoints::class)->record($return);
+        app(TirePoints::class)->record($return);
 
         return $return;
     }
@@ -136,8 +136,8 @@ class TireReturnEmployeesTest extends TestCase
     {
         $this->return([$this->salem, $this->khaled]);
 
-        app(TireReturnPoints::class)->syncAll();
-        app(TireReturnPoints::class)->syncAll();
+        app(TirePoints::class)->syncAll();
+        app(TirePoints::class)->syncAll();
 
         $this->assertSame(2, PointsLedgerEntry::query()->count());
         $this->assertSame(0, PointsUnmatched::query()->count());
@@ -163,7 +163,7 @@ class TireReturnEmployeesTest extends TestCase
 
         $this->edit($return, [$this->khaled]);
         $this->edit($return, [$this->khaled, $this->salem]);
-        app(TireReturnPoints::class)->syncAll();
+        app(TirePoints::class)->syncAll();
 
         $this->assertSame([2, 2], [$this->points($this->salem), $this->points($this->khaled)]);
     }
@@ -174,7 +174,7 @@ class TireReturnEmployeesTest extends TestCase
         app(PointsService::class)->reject(PointsLedgerEntry::query()->sole(), $this->admin, 'لم يشارك');
 
         app(TireStock::class)->updateReturn($return, 20, 0, collect([$this->salem]), Carbon::parse('2027-01-03 15:00'));
-        app(TireReturnPoints::class)->syncAll();
+        app(TirePoints::class)->syncAll();
 
         $this->assertSame(0, $this->points($this->salem));
     }

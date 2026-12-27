@@ -123,7 +123,7 @@ class TireTransfersTable
                         ->label('تعديل')
                         ->icon('heroicon-o-pencil-square')
                         ->modalHeading('تعديل النقل')
-                        ->schema([
+                        ->schema(fn (TireTransfer $record): array => [
                             ListTireTransfers::siteNameField('from_site_name', 'من موقع'),
                             ListTireTransfers::ownerNameField(),
                             ListTireTransfers::siteNameField('to_site_name', 'إلى موقع'),
@@ -135,10 +135,7 @@ class TireTransfersTable
                                 ->numeric()
                                 ->minValue(1)
                                 ->required(),
-                            TextInput::make('handled_by')
-                                ->label('من أخذها')
-                                ->maxLength(120)
-                                ->required(),
+                            ListTireTransfers::handledByField($record),
                             DateTimePicker::make('moved_at')
                                 ->label('التاريخ والوقت')
                                 ->seconds(false)
@@ -153,7 +150,7 @@ class TireTransfersTable
                             'to_site_name' => $record->toSite->name,
                             'to_site_details' => $record->toSite->details,
                             'quantity' => $record->quantity,
-                            'handled_by' => $record->handled_by,
+                            'employee_ids' => $record->employees->modelKeys(),
                             'moved_at' => $record->moved_at,
                             'note' => $record->note,
                         ])
@@ -167,7 +164,7 @@ class TireTransfersTable
                                     $stock->siteByName($data['to_site_name'], $data['to_site_details'] ?? null),
                                     $stock->ownerByName($data['owner_name']),
                                     (int) $data['quantity'],
-                                    $data['handled_by'],
+                                    Employee::withTrashed()->findMany($data['employee_ids']),
                                     Carbon::parse($data['moved_at']),
                                     $data['note'] ?? null,
                                 );

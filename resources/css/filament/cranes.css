@@ -742,6 +742,12 @@
         }
     }
 
+    .ui-dates.is-range .ui-date {
+        min-width: 9.5rem;
+        flex: 1 1 0;
+        white-space: nowrap;
+    }
+
     .ui-check {
         display: inline-flex;
         min-height: 2.75rem;

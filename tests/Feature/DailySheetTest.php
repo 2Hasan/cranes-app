@@ -76,7 +76,7 @@ class DailySheetTest extends TestCase
         $this->assertSame('الثلاثاء', $sheet['weekday']);
         $this->assertSame('5/1/2027', $sheet['date_label']);
         $this->assertSame(['نهار' => 'أ', 'أول ليل' => 'هـ', 'آخر ليل' => 'د'], array_column($sheet['shifts'], 'groups', 'name'));
-        $this->assertSame(['راحة' => ['موظف ج'], 'إجازة' => ['موظف ب']], $this->off($sheet));
+        $this->assertSame(['راحة' => ['موظف ج'], 'إجازة شفت' => ['موظف ب']], $this->off($sheet));
     }
 
     public function test_each_group_off_has_a_box_of_its_own(): void
@@ -88,7 +88,7 @@ class DailySheetTest extends TestCase
         $off = app(DailySheet::class)->build($this->start(), editing: true)['off'];
 
         $this->assertSame(
-            [['راحة', 'ج', ['موظف ج']], ['راحة', 'و', ['موظف و']], ['إجازة', 'ب', ['موظف ب']]],
+            [['راحة', 'ج', ['موظف ج']], ['راحة', 'و', ['موظف و']], ['إجازة شفت', 'ب', ['موظف ب']]],
             array_map(fn (array $box): array => [$box['label'], $box['groups'], array_column($box['people'], 'name')], $off),
         );
     }
@@ -99,7 +99,7 @@ class DailySheetTest extends TestCase
 
         $off = app(DailySheet::class)->build($this->start(), editing: true)['off'];
 
-        $this->assertSame([['راحة', '', []], ['إجازة', '', []]], array_map(fn (array $box): array => array_values($box), $off));
+        $this->assertSame([['راحة', '', []], ['إجازة شفت', '', []]], array_map(fn (array $box): array => array_values($box), $off));
     }
 
     public function test_people_are_listed_in_the_order_of_their_call_signs(): void
@@ -199,7 +199,7 @@ class DailySheetTest extends TestCase
     {
         $this->publishedRosters(days: 7);
 
-        $week = app(DailySheet::class)->week($this->start());
+        $week = app(DailySheet::class)->between($this->start(), $this->start()->addDays(6));
 
         $this->assertSame([$this->date(), $this->date(6)], [$week[0]['date'], $week[6]['date']]);
         $this->assertSame('ب', $this->shiftOf($week[1], 'day')['groups']);

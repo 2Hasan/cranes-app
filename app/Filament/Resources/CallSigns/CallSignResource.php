@@ -45,6 +45,9 @@ class CallSignResource extends Resource
                 ->label('الترتيب')
                 ->numeric()
                 ->default(0),
+            Toggle::make('is_fixed')
+                ->label('ثابت في كل نوبة')
+                ->helperText('النداءات الثابتة تُعطى أولاً لموظفي كل نوبة، ويتناوبون عليها مع الدورة. ما عداها إضافي، يأخذه الموظف الزائد عن عددها. للجدول الموجود اختر من صفحته «المزيد» ثم «توزيع النداءات من جديد».'),
             Toggle::make('is_active')
                 ->label('مفعّل')
                 ->default(true),
@@ -58,6 +61,11 @@ class CallSignResource extends Resource
             ->columns([
                 TextColumn::make('code')->label('النداء')->weight('semibold'),
                 TextColumn::make('sort_order')->label('الترتيب')->numeric(),
+                TextColumn::make('is_fixed')
+                    ->label('النوع')
+                    ->badge()
+                    ->formatStateUsing(fn (bool $state): string => $state ? 'ثابت في كل نوبة' : 'إضافي')
+                    ->color(fn (bool $state): string => $state ? 'success' : 'gray'),
                 IconColumn::make('is_active')->label('مفعّل')->boolean(),
             ])
             ->recordActions([

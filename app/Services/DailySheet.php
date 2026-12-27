@@ -35,14 +35,12 @@ class DailySheet
     }
 
     /**
-     * The seven days from the given day.
+     * The sheet of each day from one day to another, as {@see build()} makes them.
      *
      * @return list<array<string, mixed>>
      */
-    public function week(CarbonImmutable $from, bool $editing = false): array
+    public function between(CarbonImmutable $from, CarbonImmutable $to, bool $editing = false): array
     {
-        $to = $from->addDays(6);
-
         return $this->days($editing ? $this->selection->newest($from, $to) : $this->selection->published($from, $to));
     }
 
@@ -164,7 +162,7 @@ class DailySheet
     {
         $byLabel = $entries->groupBy(fn (RosterEntry $entry): string => $entry->stateLabel());
 
-        return collect(['راحة', RosterEntry::CYCLE_DAY_OFF])
+        return collect([RosterEntry::REST, RosterEntry::CYCLE_DAY_OFF])
             ->merge($byLabel->keys())
             ->unique()
             ->flatMap(fn (string $label): Collection => $byLabel->get($label, collect())

@@ -14,16 +14,27 @@ class RosterChanges
     public function __construct(private RosterVersioner $versioner) {}
 
     /**
+     * How many shifts got another call sign than in the version before, besides the changes that describe() lists.
+     *
+     * @param  Collection<int, RosterVersion>  $versions
+     */
+    public function signs(Collection $versions): int
+    {
+        return $versions->sum(function (RosterVersion $version): int {
+            $previous = $this->previous($version);
+
+            return $previous === null ? 0 : $this->versioner->changedSigns($previous, $version);
+        });
+    }
+
+    /**
      * @param  Collection<int, RosterVersion>  $versions
      * @return list<array{name: string, date: string, before: string, after: string}>
      */
     public function describe(Collection $versions): array
     {
         $changes = $versions->flatMap(function (RosterVersion $version): array {
-            $previous = $version->roster->versions()
-                ->where('version_no', '<', $version->version_no)
-                ->orderByDesc('version_no')
-                ->first();
+            $previous = $this->previous($version);
 
             return $previous === null ? [] : $this->versioner->diff($previous, $version);
         });
@@ -44,5 +55,13 @@ class RosterChanges
             ])
             ->values()
             ->all();
+    }
+
+    private function previous(RosterVersion $version): ?RosterVersion
+    {
+        return $version->roster->versions()
+            ->where('version_no', '<', $version->version_no)
+            ->orderByDesc('version_no')
+            ->first();
     }
 }

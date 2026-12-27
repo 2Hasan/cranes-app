@@ -22,7 +22,7 @@ class TireStockTest extends TestCase
         [$traffic, $fursiya, $owner, $user, $stock] = $this->makeSitesAndStock();
         $stock->addIntake($traffic, $owner, 1500, Carbon::parse('2026-11-01'), null, $user);
 
-        $transfer = $stock->transfer($traffic, $fursiya, $owner, 100, 'أحمد', Carbon::parse('2026-11-10 09:30'), null, $user);
+        $transfer = $stock->transfer($traffic, $fursiya, $owner, 100, $this->carriers(), Carbon::parse('2026-11-10 09:30'), null, $user);
 
         $this->assertSame(1400, $stock->balance($traffic, $owner));
         $this->assertSame(100, $stock->balance($fursiya, $owner));
@@ -34,9 +34,9 @@ class TireStockTest extends TestCase
     {
         [$traffic, $fursiya, $owner, $user, $stock] = $this->makeSitesAndStock();
         $stock->addIntake($traffic, $owner, 1500, Carbon::parse('2026-11-01'), null, $user);
-        $transfer = $stock->transfer($traffic, $fursiya, $owner, 100, 'أحمد', Carbon::parse('2026-11-10 09:30'), null, $user);
+        $transfer = $stock->transfer($traffic, $fursiya, $owner, 100, $this->carriers(), Carbon::parse('2026-11-10 09:30'), null, $user);
 
-        $stock->recordReturn($transfer, 60, 10, $this->bringers(), Carbon::parse('2026-11-11 14:00'), $user);
+        $stock->recordReturn($transfer, 60, 10, $this->carriers(), Carbon::parse('2026-11-11 14:00'), $user);
 
         $this->assertSame(1460, $stock->balance($traffic, $owner));
         $this->assertSame(30, $stock->balance($fursiya, $owner));
@@ -48,10 +48,10 @@ class TireStockTest extends TestCase
     {
         [$traffic, $fursiya, $owner, $user, $stock] = $this->makeSitesAndStock();
         $stock->addIntake($traffic, $owner, 1500, Carbon::parse('2026-11-01'), null, $user);
-        $transfer = $stock->transfer($traffic, $fursiya, $owner, 100, 'أحمد', Carbon::parse('2026-11-10 09:30'), null, $user);
-        $stock->recordReturn($transfer, 60, 10, $this->bringers(), Carbon::parse('2026-11-11 14:00'), $user);
+        $transfer = $stock->transfer($traffic, $fursiya, $owner, 100, $this->carriers(), Carbon::parse('2026-11-10 09:30'), null, $user);
+        $stock->recordReturn($transfer, 60, 10, $this->carriers(), Carbon::parse('2026-11-11 14:00'), $user);
 
-        $stock->recordReturn($transfer, 30, 0, $this->bringers(), Carbon::parse('2026-11-12 08:00'), $user);
+        $stock->recordReturn($transfer, 30, 0, $this->carriers(), Carbon::parse('2026-11-12 08:00'), $user);
 
         $this->assertSame(0, $stock->balance($fursiya, $owner));
         $this->assertSame(1490, $stock->balance($traffic, $owner));
@@ -65,7 +65,7 @@ class TireStockTest extends TestCase
         $stock->addIntake($traffic, $ours, 1500, Carbon::parse('2026-11-01'), null, $user);
         $stock->addIntake($traffic, $publicWorks, 500, Carbon::parse('2026-11-01'), null, $user);
 
-        $stock->transfer($traffic, $fursiya, $publicWorks, 100, 'أحمد', now(), null, $user);
+        $stock->transfer($traffic, $fursiya, $publicWorks, 100, $this->carriers(), now(), null, $user);
 
         $this->assertSame(1500, $stock->balance($traffic, $ours));
         $this->assertSame(400, $stock->balance($traffic, $publicWorks));
@@ -80,7 +80,7 @@ class TireStockTest extends TestCase
 
         $this->expectException(ValidationException::class);
 
-        $stock->transfer($traffic, $fursiya, $owner, 51, 'أحمد', now(), null, $user);
+        $stock->transfer($traffic, $fursiya, $owner, 51, $this->carriers(), now(), null, $user);
     }
 
     public function test_tires_can_be_given_back_to_their_owner_from_the_site_holding_them(): void
@@ -97,7 +97,7 @@ class TireStockTest extends TestCase
     {
         [$traffic, $fursiya, $owner, $user, $stock] = $this->makeSitesAndStock();
         $stock->addIntake($traffic, $owner, 500, Carbon::parse('2026-11-01'), null, $user);
-        $stock->transfer($traffic, $fursiya, $owner, 100, 'أحمد', now(), null, $user);
+        $stock->transfer($traffic, $fursiya, $owner, 100, $this->carriers(), now(), null, $user);
 
         $this->expectException(ValidationException::class);
 
@@ -108,11 +108,11 @@ class TireStockTest extends TestCase
     {
         [$traffic, $fursiya, $owner, $user, $stock] = $this->makeSitesAndStock();
         $stock->addIntake($traffic, $owner, 100, Carbon::parse('2026-11-01'), null, $user);
-        $transfer = $stock->transfer($traffic, $fursiya, $owner, 20, 'أحمد', now(), null, $user);
+        $transfer = $stock->transfer($traffic, $fursiya, $owner, 20, $this->carriers(), now(), null, $user);
 
         $this->expectException(ValidationException::class);
 
-        $stock->recordReturn($transfer, 25, 0, $this->bringers(), now(), $user);
+        $stock->recordReturn($transfer, 25, 0, $this->carriers(), now(), $user);
     }
 
     public function test_a_transfer_cannot_go_to_the_same_site(): void
@@ -122,7 +122,7 @@ class TireStockTest extends TestCase
 
         $this->expectException(ValidationException::class);
 
-        $stock->transfer($traffic, $traffic, $owner, 10, 'أحمد', now(), null, $user);
+        $stock->transfer($traffic, $traffic, $owner, 10, $this->carriers(), now(), null, $user);
     }
 
     public function test_owner_names_ignore_extra_spaces(): void
@@ -191,7 +191,7 @@ class TireStockTest extends TestCase
     }
 
     /** @return Collection<int, Employee> */
-    private function bringers(): Collection
+    private function carriers(): Collection
     {
         return Employee::factory()->count(1)->create();
     }

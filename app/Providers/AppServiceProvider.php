@@ -3,7 +3,8 @@
 namespace App\Providers;
 
 use App\Models\TireReturn;
-use App\Observers\TireReturnObserver;
+use App\Models\TireTransfer;
+use App\Observers\TirePointsObserver;
 use Filament\Forms\Components\DatePicker;
 use Filament\Tables\Table;
 use Illuminate\Support\ServiceProvider;
@@ -23,8 +24,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        // Tire returns earn points through an observer, so the tire module's own code stays unchanged.
-        TireReturn::observe(TireReturnObserver::class);
+        // Whatever deletes a tire transfer or return, the points it earned go with it.
+        TireTransfer::observe(TirePointsObserver::class);
+        TireReturn::observe(TirePointsObserver::class);
 
         // Tables read as cards on phones: every column and row action stays visible without sideways scrolling.
         // Numbers keep Western digits, whatever digits the server's own Arabic locale would use.

@@ -152,7 +152,7 @@ class WorkforceReportsTest extends TestCase
     {
         $this->approveOneDayRoster('سعد النهاري');
 
-        $week = app(DailySheet::class)->week(CarbonImmutable::parse(self::START));
+        $week = app(DailySheet::class)->between(CarbonImmutable::parse(self::START), CarbonImmutable::parse(self::START)->addDays(6));
 
         $this->assertCount(7, $week);
         $this->assertSame(self::START, $week[0]['date']);
@@ -165,7 +165,7 @@ class WorkforceReportsTest extends TestCase
     {
         $this->approveOneDayRoster('سعد النهاري', approve: false);
 
-        $week = app(DailySheet::class)->week(CarbonImmutable::parse(self::START));
+        $week = app(DailySheet::class)->between(CarbonImmutable::parse(self::START), CarbonImmutable::parse(self::START)->addDays(6));
 
         $this->assertNull($week[0]['lines'][0][0] ?? null);
     }
@@ -200,7 +200,7 @@ class WorkforceReportsTest extends TestCase
     {
         $this->approveOneDayRoster('سعد النهاري');
 
-        $this->assertStringStartsWith('%PDF', app(DailySheetPdf::class)->renderWeek(CarbonImmutable::parse(self::START)));
+        $this->assertStringStartsWith('%PDF', app(DailySheetPdf::class)->renderBetween(CarbonImmutable::parse(self::START), CarbonImmutable::parse(self::START)->addDays(6)));
     }
 
     public function test_the_daily_sheet_pdf_is_produced_and_the_page_opens(): void

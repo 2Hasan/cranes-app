@@ -11,6 +11,7 @@ class CallSign extends Model
         'code',
         'sort_order',
         'is_active',
+        'is_fixed',
     ];
 
     /** @return array<string, string> */
@@ -18,6 +19,7 @@ class CallSign extends Model
     {
         return [
             'is_active' => 'boolean',
+            'is_fixed' => 'boolean',
         ];
     }
 }

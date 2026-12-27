@@ -11,6 +11,7 @@ use App\Filament\Resources\Tires\TireTransferResource;
 use App\Filament\Widgets\TireBalanceOverview;
 use App\Models\Employee;
 use App\Models\TireReturn;
+use App\Models\TireTransfer;
 use App\Services\TireStock;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -23,6 +24,7 @@ use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Support\Exceptions\Halt;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 class ListTireTransfers extends ListRecords
@@ -56,10 +58,7 @@ class ListTireTransfers extends ListRecords
                         ->numeric()
                         ->minValue(1)
                         ->required(),
-                    TextInput::make('handled_by')
-                        ->label('من أخذها')
-                        ->maxLength(120)
-                        ->required(),
+                    self::handledByField(),
                     DateTimePicker::make('moved_at')
                         ->label('التاريخ والوقت')
                         ->default(now())
@@ -78,7 +77,7 @@ class ListTireTransfers extends ListRecords
                             $stock->siteByName($data['to_site_name'], $data['to_site_details'] ?? null),
                             $stock->ownerByName($data['owner_name']),
                             (int) $data['quantity'],
-                            $data['handled_by'],
+                            Employee::query()->findMany($data['employee_ids']),
                             Carbon::parse($data['moved_at']),
                             $data['note'] ?? null,
                             auth()->user(),
@@ -251,17 +250,31 @@ class ListTireTransfers extends ListRecords
         }
     }
 
-    /**
-     * Who brought the tires back, one or several of the active employees. A return recorded with a typed name shows it,
-     * and keeps it until employees are chosen.
-     */
+    /** Who took the tires to another site. */
+    public static function handledByField(?TireTransfer $transfer = null): Select
+    {
+        return self::employeesField('من أخذها', 'النقل', $transfer?->employees, $transfer?->handled_by);
+    }
+
+    /** Who brought the tires back. */
     public static function returnedByField(?TireReturn $return = null): Select
     {
-        $chosen = $return?->employees->modelKeys() ?? [];
-        $typedOnly = $return !== null && $chosen === [];
+        return self::employeesField('من رجعها', 'الاسترجاع', $return?->employees, $return?->returned_by);
+    }
+
+    /**
+     * One or several of the active employees. A transfer or return recorded with a typed name shows it, and keeps it
+     * until employees are chosen.
+     *
+     * @param  ?Collection<int, Employee>  $current  Those on the record being edited.
+     */
+    private static function employeesField(string $label, string $movement, ?Collection $current, ?string $names): Select
+    {
+        $chosen = $current?->modelKeys() ?? [];
+        $typedOnly = $current !== null && $chosen === [];
 
         return Select::make('employee_ids')
-            ->label('من رجعها')
+            ->label($label)
             ->multiple()
             ->options(fn (): array => Employee::withTrashed()
                 ->where(fn ($active) => $active->whereNull('deleted_at')->where('status', EmployeeStatus::Active))
@@ -272,8 +285,8 @@ class ListTireTransfers extends ListRecords
             ->searchable()
             ->required(! $typedOnly)
             ->helperText($typedOnly
-                ? 'الاسم المكتوب عند التسجيل: '.$return->returned_by.'. اختر الموظفين ليُحسب الاسترجاع في نقاطهم.'
-                : 'اختر موظفاً أو أكثر. يُحسب الاسترجاع في نقاط كل واحد منهم.');
+                ? "الاسم المكتوب عند التسجيل: {$names}. اختر الموظفين ليُحسب {$movement} في نقاطهم."
+                : "اختر موظفاً أو أكثر. يُحسب {$movement} في نقاط كل واحد منهم.");
     }
 
     public static function siteNameField(string $name, string $label): TextInput

@@ -2,23 +2,34 @@
     <div>
         <div class="ui-stack">
             <div class="ui-toolbar">
-                @include('filament.rosters.modes', ['model' => 'mode', 'current' => $mode, 'modes' => ['day' => 'يوم', 'week' => 'أسبوع']])
+                @include('filament.rosters.modes', ['model' => 'mode', 'current' => $mode, 'modes' => ['day' => 'يوم', 'week' => 'أسبوع', 'range' => 'فترة']])
 
-                <div class="ui-dates">
-                    <button type="button" class="ui-step" wire:click="moveDays({{ $mode === 'week' ? -7 : -1 }})" aria-label="السابق">
-                        <x-filament::icon icon="heroicon-m-chevron-right" />
-                    </button>
-                    <label class="ui-date">
-                        <span>{{ $this->dayLabel() }}</span>
-                        <input type="date" wire:model.live="dayDate" aria-label="اختيار التاريخ" x-on:click="$el.showPicker?.()">
-                    </label>
-                    <button type="button" class="ui-step" wire:click="moveDays({{ $mode === 'week' ? 7 : 1 }})" aria-label="التالي">
-                        <x-filament::icon icon="heroicon-m-chevron-left" />
-                    </button>
-                    @if ($dayDate !== now()->toDateString())
-                        <button type="button" class="ui-target" wire:click="goToday">اليوم</button>
-                    @endif
-                </div>
+                @if ($mode === 'range')
+                    <div class="ui-dates is-range" wire:key="range">
+                        @foreach (['dayDate' => 'من', 'lastDate' => 'إلى'] as $model => $label)
+                            <label class="ui-date">
+                                <span><span class="ui-muted">{{ $label }}</span> {{ \Carbon\CarbonImmutable::parse($$model)->format('j/n/Y') }}</span>
+                                <input type="date" wire:model.live="{{ $model }}" aria-label="{{ $label }} تاريخ" x-on:click="$el.showPicker?.()">
+                            </label>
+                        @endforeach
+                    </div>
+                @else
+                    <div class="ui-dates" wire:key="day">
+                        <button type="button" class="ui-step" wire:click="moveDays({{ $mode === 'week' ? -7 : -1 }})" aria-label="السابق">
+                            <x-filament::icon icon="heroicon-m-chevron-right" />
+                        </button>
+                        <label class="ui-date">
+                            <span>{{ $this->dayLabel() }}</span>
+                            <input type="date" wire:model.live="dayDate" aria-label="اختيار التاريخ" x-on:click="$el.showPicker?.()">
+                        </label>
+                        <button type="button" class="ui-step" wire:click="moveDays({{ $mode === 'week' ? 7 : 1 }})" aria-label="التالي">
+                            <x-filament::icon icon="heroicon-m-chevron-left" />
+                        </button>
+                        @if ($dayDate !== now()->toDateString())
+                            <button type="button" class="ui-target" wire:click="goToday">اليوم</button>
+                        @endif
+                    </div>
+                @endif
 
                 @if (! $editing)
                     <label class="ui-check">
@@ -45,6 +56,21 @@
                         <p>توجد تعديلات لم تُعتمد على جدول هذه الأيام، ولا تظهر هنا. اضغط «تعديل» لعرضها واعتمادها.</p>
                     </div>
                 @endif
+
+                {{-- The pictures on their way, then the button for a phone that only opens its share window on a tap. --}}
+                <div
+                    wire:ignore
+                    wire:key="pictures-{{ $this->shareLabel() }}-{{ $withOff ? 'all' : 'shifts' }}"
+                    class="ui-note"
+                    role="status"
+                    x-data="{ made: 0, total: 0, files: null }"
+                    x-on:sheet-pictures.window="({ made, total, files } = $event.detail)"
+                    x-show="total > 1 || files"
+                    x-cloak
+                >
+                    <p x-text="files ? 'الصور جاهزة. كل صورة فيها أيام كاملة لتبقى الكتابة واضحة.' : `جارٍ تجهيز الصور: ${made} من ${total}`"></p>
+                    <button type="button" class="ui-target is-main" x-show="files" x-on:click="window.sharePictures(files)">مشاركة الصور</button>
+                </div>
 
                 @include('reports.sheet-style')
 
