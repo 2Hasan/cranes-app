@@ -43,7 +43,9 @@ class GroupRotation
 
         return WorkGroup::query()
             ->where('is_active', true)
-            ->whereHas('assignments', fn ($members) => $members->whereNull('ends_on')->orWhereDate('ends_on', '>=', $today))
+            ->whereHas('assignments', fn ($members) => $members
+                ->whereHas('employee')
+                ->where(fn ($open) => $open->whereNull('ends_on')->orWhereDate('ends_on', '>=', $today)))
             ->orderBy('name')
             ->get();
     }
@@ -427,7 +429,7 @@ class GroupRotation
             return $version === null ? [] : $version->dayNames();
         }
 
-        $shifts = ShiftType::query()->whereIn('code', ['day', 'first_night', 'last_night'])->pluck('name', 'code');
+        $shifts = ShiftType::query()->whereIn('code', ShiftType::MAIN_CODES)->pluck('name', 'code');
 
         return [$shifts['day'] ?? 'نهار', $shifts['first_night'] ?? 'أول ليل', $shifts['last_night'] ?? 'آخر ليل', RosterEntry::REST, RosterEntry::CYCLE_DAY_OFF];
     }

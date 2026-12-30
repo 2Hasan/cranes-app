@@ -20,6 +20,9 @@ class LeaveLedgerEntry extends Model
 
     public const KIND_REWARD_CREDIT = 'reward_credit';
 
+    /** A day off that was worked, or that day given back. */
+    public const KIND_REST_CREDIT = 'rest_credit';
+
     public const KIND_EXPIRY = 'expiry';
 
     public $timestamps = false;

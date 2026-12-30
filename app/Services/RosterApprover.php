@@ -20,6 +20,7 @@ class RosterApprover
     public function __construct(
         private RosterChecker $checker,
         private RosterVersioner $versioner,
+        private CompensatoryDays $compensatory,
         private AuditLogger $audit,
     ) {}
 
@@ -28,14 +29,17 @@ class RosterApprover
      * notified of a schedule that is then refused.
      *
      * @param  iterable<RosterVersion>  $versions
+     * @param  list<int>  $uncompensated  The entries that add no compensatory day although a day off was worked.
      */
-    public function approveAll(iterable $versions, User $by, ?string $reason = null): void
+    public function approveAll(iterable $versions, User $by, ?string $reason = null, array $uncompensated = []): void
     {
         foreach ($versions as $version) {
             $this->warningsOf($version, $reason);
         }
 
-        DB::transaction(function () use ($versions, $by, $reason): void {
+        DB::transaction(function () use ($versions, $by, $reason, $uncompensated): void {
+            $this->compensatory->leaveOut($this->compensatory->dueIn($versions)->whereIn('id', $uncompensated), $reason);
+
             foreach ($versions as $version) {
                 $this->approve($version, $by, $reason);
             }
@@ -76,9 +80,10 @@ class RosterApprover
     {
         $warnings = $this->warningsOf($version, $reason);
         $affected = $this->affectedBy($version);
+        $replaced = $version->roster->publishedVersion();
         $reason = filled($reason) ? $reason : $version->reason;
 
-        return DB::transaction(function () use ($version, $by, $reason, $warnings, $affected): RosterVersion {
+        return DB::transaction(function () use ($version, $by, $reason, $warnings, $affected, $replaced): RosterVersion {
             $version->update([
                 'status' => RosterVersion::STATUS_APPROVED,
                 'approved_by' => $by->getKey(),
@@ -87,6 +92,7 @@ class RosterApprover
             ]);
 
             $this->lockPatterns($version);
+            $this->compensatory->settle($version, $replaced, $by);
 
             app(WorkforceNotifier::class)->rosterApproved($version, $affected);
             app(WorkforceNotifier::class)->understaffed(

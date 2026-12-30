@@ -32,12 +32,12 @@ class HomeFigures
     ) {}
 
     /**
-     * The day at work and where it has got to. A day begins with its first shift, so the hours after midnight still
-     * belong to the day before.
+     * The day at work and where it has got to. A day begins with the first of its main shifts, so the hours after
+     * midnight still belong to the day before.
      *
      * @return array{
-     *     date: string, weekday: string, label: string, began: CarbonImmutable, elapsed: int,
-     *     shifts: list<array{code: string, name: string, hours: string, groups: string, people: int, minutes: int}>,
+     *     date: string, weekday: string, label: string, began: CarbonImmutable, elapsed: int, minutes: int,
+     *     shifts: list<array{code: string, name: string, hours: string, groups: string, people: int, from: int, minutes: int, lane: int}>,
      *     has_roster: bool, away: list<array{name: string, type: string, until: string}>
      * }
      */
@@ -45,10 +45,14 @@ class HomeFigures
     {
         $now = CarbonImmutable::now();
         $types = ShiftType::query()->where('is_active', true)->orderBy('starts_at')->get()->keyBy('id');
-        $began = $now->setTimeFromTimeString((string) ($types->first()->starts_at ?? '00:00'));
-        $began = $now->lt($began) ? $began->subDay() : $began;
-        $day = $began->startOfDay();
+        $first = $types->reject->isExtra()->first() ?? $types->first();
+        $midnight = $now->startOfDay();
+        $day = $now->lt($midnight->addMinutes($first?->startMinute() ?? 0)) ? $midnight->subDay() : $midnight;
         $sheet = $this->sheet->build($day);
+        $shown = $types->only(array_column($sheet['shifts'], 'id'));
+        $begins = (int) $shown->min(fn (ShiftType $type): int => $type->startMinute());
+        $began = $day->addMinutes($begins);
+        $lanes = $this->lanes($shown);
 
         return [
             'date' => $sheet['date'],
@@ -56,13 +60,16 @@ class HomeFigures
             'label' => $sheet['date_label'],
             'began' => $began,
             'elapsed' => (int) $began->diffInMinutes($now),
+            'minutes' => (int) $shown->max(fn (ShiftType $type): int => $type->startMinute() + $type->durationMinutes()) - $begins,
             'shifts' => array_map(fn (array $shift): array => [
                 'code' => $shift['code'],
                 'name' => $shift['name'],
                 'hours' => $shift['hours'],
                 'groups' => $shift['groups'],
                 'people' => count($shift['people']),
+                'from' => $types[$shift['id']]->startMinute() - $begins,
                 'minutes' => $types[$shift['id']]->durationMinutes(),
+                'lane' => $lanes[$shift['id']],
             ], $sheet['shifts']),
             'has_roster' => $sheet['has_roster'],
             // Under the date at the top of the page, so the new day's from midnight on.
@@ -74,6 +81,34 @@ class HomeFigures
                     'until' => $leave->ends_on->format('j/n'),
                 ])->values()->all(),
         ];
+    }
+
+    /**
+     * The line each shift is drawn on, so that no two at the same time share one. The main shifts come first, which
+     * keeps the day whole on the first line and puts the extra ones under it.
+     *
+     * @param  Collection<int, ShiftType>  $types
+     * @return array<int, int> By the id of the shift.
+     */
+    private function lanes(Collection $types): array
+    {
+        $lanes = [];
+        $taken = [];
+
+        foreach ($types->sortBy(fn (ShiftType $type): bool => $type->isExtra()) as $type) {
+            $from = $type->startMinute();
+            $to = $from + $type->durationMinutes();
+            $lane = 0;
+
+            while (collect($taken[$lane] ?? [])->contains(fn (array $other): bool => $from < $other[1] && $other[0] < $to)) {
+                $lane++;
+            }
+
+            $taken[$lane][] = [$from, $to];
+            $lanes[$type->getKey()] = $lane;
+        }
+
+        return $lanes;
     }
 
     /** @return array{active: int, shift: int, day: int, overtime_days: int} */

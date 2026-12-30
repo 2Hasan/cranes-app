@@ -216,7 +216,7 @@ class EmployeesTable
                         ->color('danger')
                         ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)
                         ->requiresConfirmation()
-                        ->modalDescription('يُخفى الموظف من القوائم والجداول، ويبقى سجله (الحضور والإجازات والنقاط) للمراجعة.')
+                        ->modalDescription('يُخفى الموظف من القوائم ولا يدخل في أي جدول جديد، وتبقى الجداول الموجودة وسجله (الحضور والإجازات والنقاط) كما هي. لإعادته أضفه من جديد بالرقم الوظيفي نفسه.')
                         ->schema([
                             Textarea::make('reason')->label('سبب الحذف')->required()->maxLength(500),
                         ])

@@ -69,9 +69,14 @@ class PointsService
 
     /**
      * Opens the reward claims the employee's balance now reaches. Rewards are checked whenever points become approved.
+     * Someone deleted is due none.
      */
     private function refreshRewards(Employee $employee): void
     {
+        if ($employee->trashed()) {
+            return;
+        }
+
         app(RewardService::class)->refreshEligibility($employee, CarbonImmutable::today());
     }
 

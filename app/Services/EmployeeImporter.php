@@ -9,7 +9,10 @@ use App\Models\Employee;
 use App\Models\Section;
 use App\Models\WorkGroup;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Concerns\ToArray;
 use Maatwebsite\Excel\Facades\Excel;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
@@ -24,6 +27,8 @@ class EmployeeImporter
         'الرقم الوظيفي' => 'employee_number',
         'الاسم الكامل' => 'full_name',
         'المسمى الوظيفي' => 'job_title',
+        'رقم الهاتف' => 'phone',
+        'اسم المستخدم' => 'system_username',
         'الإدارة' => 'department',
         'القسم' => 'section',
         'نوع الدوام' => 'work_type',
@@ -43,6 +48,7 @@ class EmployeeImporter
 
     private const STATUSES = [
         'نشط' => EmployeeStatus::Active,
+        'على رأس العمل' => EmployeeStatus::Active,
         'موقوف' => EmployeeStatus::Suspended,
         'منتهية خدمته' => EmployeeStatus::Left,
     ];
@@ -52,7 +58,7 @@ class EmployeeImporter
     /**
      * Validates the whole file without writing anything.
      *
-     * @return array{rows: list<array<string, mixed>>, errors: list<string>, created: int, updated: int}
+     * @return array{rows: list<array<string, mixed>>, errors: list<string>, created: int, updated: int, returning: list<string>} The names of the deleted employees it brings back are in returning.
      */
     public function preview(string $path): array
     {
@@ -70,11 +76,12 @@ class EmployeeImporter
         $missing = array_diff(self::REQUIRED_HEADERS, array_values($columns));
 
         if ($missing !== []) {
-            return ['rows' => [], 'errors' => ['الملف لا يحتوي على أعمدة: الرقم الوظيفي والاسم الكامل.'], 'created' => 0, 'updated' => 0];
+            return ['rows' => [], 'errors' => ['الملف لا يحتوي على أعمدة: الرقم الوظيفي والاسم الكامل.'], 'created' => 0, 'updated' => 0, 'returning' => []];
         }
 
         $rows = [];
         $seenNumbers = [];
+        $returning = [];
         $created = 0;
         $updated = 0;
 
@@ -106,9 +113,9 @@ class EmployeeImporter
                 $rowErrors[] = 'الاسم الكامل مطلوب';
             }
 
-            foreach (['job_title' => 'job_title', 'notes' => 'notes'] as $field => $key) {
-                if (filled($raw[$key] ?? null)) {
-                    $attributes[$field] = (string) $raw[$key];
+            foreach (['job_title', 'phone', 'system_username', 'notes'] as $field) {
+                if (filled($raw[$field] ?? null)) {
+                    $attributes[$field] = (string) $raw[$field];
                 }
             }
 
@@ -126,7 +133,7 @@ class EmployeeImporter
                 $status = $this->lookup(self::STATUSES, $raw['status']);
 
                 if ($status === null) {
-                    $rowErrors[] = 'الحالة غير معروفة (نشط، موقوف، منتهية خدمته)';
+                    $rowErrors[] = 'الحالة غير معروفة (على رأس العمل، موقوف، منتهية خدمته)';
                 } else {
                     $attributes['status'] = $status;
                 }
@@ -180,12 +187,11 @@ class EmployeeImporter
 
             $existing = $number === '' ? null : Employee::query()->where('employee_number', $number)->first();
 
-            if ($group !== null && $existing !== null) {
-                $current = $existing->groupOn(now());
+            $deleted = $existing === null ? $this->employees->deletedWithNumber($number) : null;
+            $placed = $group === null || $existing === null ? null : $this->groupNowOrNext($existing);
 
-                if ($current !== null && $current->getKey() !== $group->getKey()) {
-                    $rowErrors[] = 'الموظف في مجموعة أخرى. النقل بين المجموعات يتم من النقل الذكي';
-                }
+            if ($placed !== null && ! $placed->is($group)) {
+                $rowErrors[] = 'الموظف في مجموعة أخرى. النقل بين المجموعات يتم من النقل الذكي';
             }
 
             if ($rowErrors !== []) {
@@ -197,13 +203,15 @@ class EmployeeImporter
             }
 
             $existing === null ? $created++ : $updated++;
+            $returning[] = $deleted?->full_name;
 
             $rows[] = [
                 'action' => $existing === null ? 'create' : 'update',
                 'employee_number' => $number,
                 'attributes' => $attributes,
-                'group_id' => $group?->getKey(),
-                'group_starts_on' => $attributes['start_date'] ?? now()->toDateString(),
+                // Someone already in their group stays in it as they are.
+                'group_id' => $placed === null ? $group?->getKey() : null,
+                'group_starts_on' => $this->placementStart($existing ?? $deleted, $attributes['start_date'] ?? null),
             ];
         }
 
@@ -216,6 +224,7 @@ class EmployeeImporter
             'errors' => $errors,
             'created' => $created,
             'updated' => $updated,
+            'returning' => array_values(array_filter($returning)),
         ];
     }
 
@@ -224,6 +233,8 @@ class EmployeeImporter
      *
      * @param  list<array<string, mixed>>  $rows
      * @return array{created: int, updated: int}
+     *
+     * @throws ValidationException Naming the person whose row was refused.
      */
     public function import(array $rows): array
     {
@@ -245,19 +256,47 @@ class EmployeeImporter
 
                 $group = $row['group_id'] !== null ? WorkGroup::query()->find($row['group_id']) : null;
 
-                $this->employees->save(
-                    $attributes,
-                    $existing,
-                    $group,
-                    CarbonImmutable::parse($row['group_starts_on']),
-                    'استيراد من Excel',
-                );
+                try {
+                    $this->employees->save(
+                        $attributes,
+                        $existing,
+                        $group,
+                        CarbonImmutable::parse($row['group_starts_on']),
+                        'استيراد من Excel',
+                    );
+                } catch (ValidationException $exception) {
+                    throw ValidationException::withMessages([
+                        'file' => "{$attributes['full_name']} ({$row['employee_number']}): ".collect($exception->errors())->flatten()->implode(' '),
+                    ]);
+                }
 
                 $existing === null ? $created++ : $updated++;
             }
         });
 
         return ['created' => $created, 'updated' => $updated];
+    }
+
+    /** The group someone is in today, or the one they are to join when they are in none yet. */
+    private function groupNowOrNext(Employee $employee): ?WorkGroup
+    {
+        return $employee->groupAssignments()
+            ->with('group')
+            ->where(fn (Builder $open) => $open->whereNull('ends_on')->orWhereDate('ends_on', '>=', now()->toDateString()))
+            ->oldest('starts_on')
+            ->first()
+            ?->group;
+    }
+
+    /**
+     * The first day in the group: the day they were hired, or today when that is empty. Someone who was in a group
+     * before is never placed on a day gone by, which may be one of their old placement.
+     */
+    private function placementStart(?Employee $employee, ?string $hired): string
+    {
+        $today = now()->toDateString();
+
+        return $employee?->groupAssignments()->exists() ? max($hired ?? $today, $today) : $hired ?? $today;
     }
 
     /** @param  array<int, mixed>  $headerRow  @return array<int, string> */
@@ -308,7 +347,8 @@ class EmployeeImporter
         }
 
         try {
-            return CarbonImmutable::createFromFormat('Y-m-d', (string) $value)->toDateString();
+            // The exported sheet writes the time after the date.
+            return CarbonImmutable::createFromFormat('Y-m-d', Str::chopEnd((string) $value, ' 00:00:00'))->toDateString();
         } catch (\Throwable) {
             return null;
         }

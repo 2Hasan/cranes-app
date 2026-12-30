@@ -71,6 +71,67 @@ class GroupMembership
     }
 
     /**
+     * Places someone who was deleted and is back. Their old placement ended on the day they were deleted: the same
+     * group carries on from it, and another one takes over from its own first day.
+     */
+    public function resume(Employee $employee, WorkGroup $group, CarbonInterface $startsOn, ?string $reason = null): EmployeeGroupAssignment
+    {
+        return DB::transaction(function () use ($employee, $group, $startsOn, $reason): EmployeeGroupAssignment {
+            $last = $employee->groupAssignments()
+                ->whereDate('starts_on', '<=', $startsOn->toDateString())
+                ->whereDate('ends_on', '>=', $startsOn->toDateString())
+                ->latest('starts_on')
+                ->first();
+
+            if ($last?->work_group_id === $group->getKey()) {
+                $before = $last->ends_on->toDateString();
+                $last->update(['ends_on' => null]);
+
+                $this->audit->record(
+                    action: 'group.resume',
+                    subject: $employee,
+                    before: ['group' => $group->name, 'ends_on' => $before],
+                    after: ['group' => $group->name, 'ends_on' => null],
+                    reason: $reason,
+                );
+
+                return $last;
+            }
+
+            // One that began that very day never had a day of its own.
+            if ($last?->starts_on->toDateString() === $startsOn->toDateString()) {
+                $last->delete();
+            } elseif ($last !== null) {
+                $last->update(['ends_on' => $startsOn->copy()->subDay()->toDateString()]);
+            }
+
+            return $this->assign($employee, $group, $startsOn, $reason);
+        });
+    }
+
+    /**
+     * Ends the placement of someone who is deleted on their last day. Those still to come never began, so they are
+     * cancelled.
+     *
+     * @return list<string> The cancelled ones, each as its group and first day.
+     */
+    public function endAll(Employee $employee, CarbonInterface $lastDay): array
+    {
+        $employee->groupAssignments()
+            ->whereDate('starts_on', '<=', $lastDay->toDateString())
+            ->where(fn (Builder $open) => $open->whereNull('ends_on')->orWhereDate('ends_on', '>', $lastDay->toDateString()))
+            ->update(['ends_on' => $lastDay->toDateString()]);
+
+        return $employee->groupAssignments()
+            ->whereDate('starts_on', '>', $lastDay->toDateString())
+            ->with('group')
+            ->get()
+            ->each(fn (EmployeeGroupAssignment $placement) => $placement->delete())
+            ->map(fn (EmployeeGroupAssignment $placement): string => $placement->group->name.' من '.$placement->starts_on->toDateString())
+            ->all();
+    }
+
+    /**
      * The shift workers whose first placement in a group is still to come, and begins after a day they could have been
      * on the roster. Someone hired by then, or on the day staff until then, is not one of them.
      *

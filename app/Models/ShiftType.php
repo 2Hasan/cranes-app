@@ -6,6 +6,9 @@ use Illuminate\Database\Eloquent\Model;
 
 class ShiftType extends Model
 {
+    /** The three shifts that make up a day. Any other is an extra one that runs beside them. */
+    public const MAIN_CODES = ['day', 'first_night', 'last_night'];
+
     /** @var list<string> */
     protected $fillable = [
         'code',
@@ -35,14 +38,27 @@ class ShiftType extends Model
         };
     }
 
+    public function isExtra(): bool
+    {
+        return ! in_array($this->code, self::MAIN_CODES, true);
+    }
+
     /**
      * Length of the shift in minutes. A shift that ends at or before its start time crosses midnight.
      */
     public function durationMinutes(): int
     {
-        $start = (int) substr((string) $this->starts_at, 0, 2) * 60 + (int) substr((string) $this->starts_at, 3, 2);
-        $end = (int) substr((string) $this->ends_at, 0, 2) * 60 + (int) substr((string) $this->ends_at, 3, 2);
+        return (($this->minuteOfDay($this->ends_at) - $this->startMinute()) % 1440 + 1440) % 1440;
+    }
 
-        return (($end - $start) % 1440 + 1440) % 1440;
+    /** How many minutes after midnight the shift begins. */
+    public function startMinute(): int
+    {
+        return $this->minuteOfDay($this->starts_at);
+    }
+
+    private function minuteOfDay(?string $time): int
+    {
+        return (int) substr((string) $time, 0, 2) * 60 + (int) substr((string) $time, 3, 2);
     }
 }

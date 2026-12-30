@@ -41,6 +41,14 @@ class CallSignResource extends Resource
                 ->required()
                 ->maxLength(20)
                 ->unique(table: CallSign::class, column: 'code', ignoreRecord: true),
+            TextInput::make('vehicle')
+                ->label('الآلية')
+                ->placeholder('سطحة ( 1 )')
+                ->maxLength(60)
+                ->helperText('تظهر مع الشارع في كشف الواجبات لمن عليه هذا النداء.'),
+            TextInput::make('street')
+                ->label('الشارع ومكان التوقف')
+                ->maxLength(200),
             TextInput::make('sort_order')
                 ->label('الترتيب')
                 ->numeric()
@@ -60,6 +68,8 @@ class CallSignResource extends Resource
             ->defaultSort('sort_order')
             ->columns([
                 TextColumn::make('code')->label('النداء')->weight('semibold'),
+                TextColumn::make('vehicle')->label('الآلية')->placeholder('—'),
+                TextColumn::make('street')->label('الشارع ومكان التوقف')->placeholder('—')->wrap(),
                 TextColumn::make('sort_order')->label('الترتيب')->numeric(),
                 TextColumn::make('is_fixed')
                     ->label('النوع')

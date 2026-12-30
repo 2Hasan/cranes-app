@@ -10,25 +10,27 @@ use App\Models\Section;
 use App\Models\User;
 use App\Models\WorkGroup;
 use App\Services\EmployeeService;
+use Closure;
+use Filament\Actions\CreateAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
+use Filament\Support\Exceptions\Halt;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
+use Illuminate\Validation\Rules\Unique;
+use Illuminate\Validation\ValidationException;
 
 class EmployeeForm
 {
     public static function configure(Schema $schema): Schema
     {
         return $schema->components([
-            TextInput::make('employee_number')
-                ->label('الرقم الوظيفي')
-                ->required()
-                ->maxLength(40)
-                ->unique(table: Employee::class, column: 'employee_number', ignoreRecord: true),
+            self::numberInput(),
             TextInput::make('full_name')
                 ->label('الاسم الكامل')
                 ->required()
@@ -40,6 +42,7 @@ class EmployeeForm
                 ->label('رقم الهاتف')
                 ->tel()
                 ->maxLength(30),
+            self::usernameInput(),
             Select::make('department_id')
                 ->label('الإدارة')
                 ->options(fn (): array => Department::query()->where('is_active', true)->orderBy('name')->pluck('name', 'id')->all())
@@ -90,6 +93,74 @@ class EmployeeForm
                 ->maxLength(2000)
                 ->columnSpanFull(),
         ])->columns(2);
+    }
+
+    /**
+     * The employee number, for both kinds of staff. A deleted employee keeps theirs: adding it again brings them back,
+     * so the window says whose it is, and nobody else can be changed to it.
+     */
+    public static function numberInput(): TextInput
+    {
+        $deleted = fn (?string $number): ?Employee => app(EmployeeService::class)->deletedWithNumber($number);
+
+        return TextInput::make('employee_number')
+            ->label('الرقم الوظيفي')
+            ->required()
+            ->maxLength(40)
+            ->live(onBlur: true)
+            ->unique(
+                table: Employee::class,
+                column: 'employee_number',
+                ignoreRecord: true,
+                modifyRuleUsing: fn (Unique $rule): Unique => $rule->withoutTrashed(),
+            )
+            ->rule(fn (?Employee $record): Closure => function (string $attribute, mixed $value, Closure $fail) use ($record, $deleted): void {
+                $holder = $record === null ? null : $deleted((string) $value);
+
+                if ($holder !== null) {
+                    $fail("هذا رقم موظف محذوف: {$holder->full_name}. لإعادته أضفه من جديد بهذا الرقم.");
+                }
+            })
+            ->helperText(function (?string $state, ?Employee $record) use ($deleted): ?string {
+                $holder = $record === null ? $deleted($state) : null;
+
+                return $holder === null
+                    ? null
+                    : "هذا رقم موظف محذوف: {$holder->full_name}. عند الحفظ يعود بسجله السابق (الإجازات والنقاط)، وما تتركه فارغاً يبقى كما كان.";
+            });
+    }
+
+    /** The username printed on the duties sheet, for both kinds of staff. */
+    public static function usernameInput(): TextInput
+    {
+        return TextInput::make('system_username')
+            ->label('اسم المستخدم')
+            ->maxLength(60)
+            ->extraInputAttributes(['dir' => 'ltr'])
+            ->helperText('يظهر في كشف الواجبات، ولا علاقة له بالدخول إلى هذا النظام.');
+    }
+
+    /**
+     * Runs the save of the window that adds an employee. It says when a deleted one came back, and when the save is
+     * refused it stays open with the reason.
+     *
+     * @param  Closure(): Employee  $save
+     */
+    public static function add(CreateAction $action, Closure $save): Employee
+    {
+        try {
+            $employee = $save();
+        } catch (ValidationException $exception) {
+            Notification::make()->title('لم يُضف الموظف')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
+
+            throw new Halt;
+        }
+
+        if (! $employee->wasRecentlyCreated) {
+            $action->successNotificationTitle('عاد الموظف بسجله السابق');
+        }
+
+        return $employee;
     }
 
     /**

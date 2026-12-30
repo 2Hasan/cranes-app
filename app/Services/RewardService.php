@@ -203,7 +203,7 @@ class RewardService
             ->where('reward_rule_id', $rule->getKey())
             ->where('status', PointClaim::STATUS_APPROVED)
             ->whereDoesntHave('leaveCredit')
-            ->whereHas('employee')
+            ->whereHas('employee', fn ($employees) => $employees->withoutTrashed())
             ->orderBy('id')
             ->get()
             ->each(fn (PointClaim $claim): PointClaim => $this->credit($claim, $by))

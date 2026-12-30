@@ -841,7 +841,23 @@
         }
     }
 
+    .ui-person-group {
+        display: inline-grid;
+        min-width: 1.625rem;
+        height: 1.625rem;
+        flex-shrink: 0;
+        place-content: center;
+        padding-inline: 0.25rem;
+        background: var(--ui-soft);
+        border: 1px solid var(--ui-line);
+        border-radius: 0.375rem;
+        font-size: 0.875rem;
+        font-weight: 700;
+        line-height: 1;
+    }
+
     .ui-person-code {
+        min-width: 2.25rem;
         flex-shrink: 0;
         color: var(--mark);
         font-weight: 700;
@@ -1172,12 +1188,19 @@
 
     .ui-band {
         position: relative;
-        display: flex;
+        display: grid;
+        gap: 0.25rem;
         padding-top: 1.75rem;
+    }
+
+    .ui-band-lane {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .ui-band-shift {
         display: grid;
+        grid-area: 1 / 1;
         min-width: 0;
         align-content: center;
         gap: 0.125rem;
@@ -1185,12 +1208,12 @@
         background: var(--kind-solid);
         color: var(--kind-on-solid);
 
-        &:first-of-type {
+        &:first-child {
             border-start-start-radius: 0.625rem;
             border-end-start-radius: 0.625rem;
         }
 
-        &:last-of-type {
+        &:last-child {
             border-start-end-radius: 0.625rem;
             border-end-end-radius: 0.625rem;
         }
@@ -1202,6 +1225,12 @@
         & span {
             font-size: 0.8125rem;
         }
+    }
+
+    .ui-band-lane + .ui-band-lane .ui-band-shift {
+        background: var(--kind-bg);
+        border-radius: 0.625rem;
+        color: var(--kind-fg);
     }
 
     .dark .ui-band-shift.kind-last_night {
@@ -1635,6 +1664,11 @@
         & .sheet + .sheet {
             margin-top: 1.5rem;
         }
+
+        /* The duties have too many columns for a phone, so they are moved sideways there. */
+        &.is-wide .sheet {
+            min-width: 52rem;
+        }
     }
 }
 
@@ -1657,6 +1691,20 @@
 
     .ui-paper .sheet-table td.reason {
         font-size: 0.6875rem;
+    }
+
+    .ui-paper .sheet-table td.letter {
+        padding-inline: 0;
+        white-space: nowrap;
+    }
+
+    /* The three main shifts fit a phone. With an extra one the names would break, so the sheet is moved sideways. */
+    .ui-paper .sheet:has(th.name:nth-child(4)) {
+        min-width: 30rem;
+    }
+
+    .ui-paper .sheet:has(th.name:nth-child(5)) {
+        min-width: 37rem;
     }
 }
 

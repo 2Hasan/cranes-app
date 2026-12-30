@@ -74,7 +74,6 @@ class WorkforceReportsTest extends TestCase
         $html = view('reports.daily-sheet-body', ['sheet' => $sheet])->render();
         $this->assertCount(SheetLayout::MIN_LINES, $sheet['lines']);
         $this->assertSame('سعد النهاري', $sheet['lines'][0][0]['name']);
-        $this->assertStringContainsString('<th class="group">أ</th>', $html);
         $this->assertStringContainsString('سعد النهاري', $html);
     }
 

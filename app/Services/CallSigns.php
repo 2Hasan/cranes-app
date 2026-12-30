@@ -589,44 +589,102 @@ class CallSigns
      * A supervisor's manual change on a draft. Logged. Refused when the duplicate rule is on and another
      * shift that overlaps in time already has the same sign.
      */
-    public function setManual(RosterEntry $entry, CallSign $callSign, User $by, string $reason): RosterEntry
+    public function setManual(RosterEntry $entry, CallSign $callSign, User $by, ?string $reason = null): RosterEntry
     {
-        if ($entry->version->isApproved()) {
-            throw ValidationException::withMessages(['version' => 'الجدول معتمد. التعديل يتم بنسخة جديدة.']);
-        }
+        $this->refuseApproved($entry);
 
-        if (blank($reason)) {
-            throw ValidationException::withMessages(['reason' => 'اكتب سبب تغيير النداء.']);
-        }
+        $holder = $this->holderOf($callSign->getKey(), $entry);
 
-        if ($this->avoidsClashes()) {
-            $clash = $entry->version->entries()
-                ->where('call_sign_id', $callSign->getKey())
-                ->whereKeyNot($entry->getKey())
-                ->working()
-                ->where('starts_at', '<', $entry->ends_at)
-                ->where('ends_at', '>', $entry->starts_at)
-                ->exists() || $this->sameShift($entry)->contains('call_sign_id', $callSign->getKey());
-
-            if ($clash) {
-                throw ValidationException::withMessages(['call_sign' => 'هذا النداء مستخدم في نوبة متزامنة.']);
-            }
+        if ($holder !== null) {
+            throw ValidationException::withMessages(['call_sign' => sprintf(
+                'النداء %s مع %s في الوقت نفسه. لتبديله بينهما استخدم «تبديل النداء».',
+                SheetLayout::callSignLabel($callSign->code),
+                $holder->employee->full_name,
+            )]);
         }
 
         return DB::transaction(function () use ($entry, $callSign, $reason): RosterEntry {
             $before = $entry->call_sign_id;
             $entry->update(['call_sign_id' => $callSign->getKey()]);
-
-            $this->audit->record(
-                action: 'call_sign.change',
-                subject: $entry,
-                before: ['call_sign_id' => $before],
-                after: ['call_sign_id' => $callSign->getKey()],
-                reason: $reason,
-            );
+            $this->recordChange($entry, 'call_sign.change', $before, $reason);
 
             return $entry;
         });
+    }
+
+    /**
+     * Gives each of two people on shift the other one's sign, on drafts. Someone with no sign takes the other's and
+     * leaves them with none. Logged for each. Refused when it would repeat a sign on one of their shifts.
+     */
+    public function swap(RosterEntry $first, RosterEntry $second): void
+    {
+        $this->refuseApproved($first);
+        $this->refuseApproved($second);
+
+        if (! $first->isWorking() || ! $second->isWorking()) {
+            throw ValidationException::withMessages(['call_sign' => 'اختر موظفين على نوبة، فمن هو خارج النوبات ليس له نداء.']);
+        }
+
+        if ($first->call_sign_id === $second->call_sign_id) {
+            throw ValidationException::withMessages(['call_sign' => 'نداء الاثنين واحد، فلا يوجد ما يُبدَّل.']);
+        }
+
+        DB::transaction(function () use ($first, $second): void {
+            $signs = [$first->call_sign_id, $second->call_sign_id];
+            $first->update(['call_sign_id' => $signs[1]]);
+            $second->update(['call_sign_id' => $signs[0]]);
+
+            foreach ([$first, $second] as $index => $entry) {
+                $holder = $entry->call_sign_id === null ? null : $this->holderOf((int) $entry->call_sign_id, $entry);
+
+                if ($holder !== null) {
+                    throw ValidationException::withMessages(['call_sign' => sprintf(
+                        'النداء الذي يأخذه %s مع %s في الوقت نفسه.',
+                        $entry->employee->full_name,
+                        $holder->employee->full_name,
+                    )]);
+                }
+
+                $this->recordChange($entry, 'call_sign.swap', $signs[$index]);
+            }
+        });
+    }
+
+    private function refuseApproved(RosterEntry $entry): void
+    {
+        if ($entry->version->isApproved()) {
+            throw ValidationException::withMessages(['version' => 'الجدول معتمد. التعديل يتم بنسخة جديدة.']);
+        }
+    }
+
+    /**
+     * Whoever else has a sign while an entry is on shift: at an overlapping time in its roster, or on the same shift in
+     * another group's. Nobody when signs may repeat.
+     */
+    private function holderOf(int $sign, RosterEntry $entry): ?RosterEntry
+    {
+        if (! $this->avoidsClashes()) {
+            return null;
+        }
+
+        return $entry->version->entries()
+            ->where('call_sign_id', $sign)
+            ->whereKeyNot($entry->getKey())
+            ->working()
+            ->where('starts_at', '<', $entry->ends_at)
+            ->where('ends_at', '>', $entry->starts_at)
+            ->first() ?? $this->sameShift($entry)->firstWhere('call_sign_id', $sign);
+    }
+
+    private function recordChange(RosterEntry $entry, string $action, ?int $before, ?string $reason = null): void
+    {
+        $this->audit->record(
+            action: $action,
+            subject: $entry,
+            before: ['call_sign_id' => $before],
+            after: ['call_sign_id' => $entry->call_sign_id],
+            reason: $reason,
+        );
     }
 
     /**

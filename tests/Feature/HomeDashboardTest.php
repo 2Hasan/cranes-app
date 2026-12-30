@@ -9,10 +9,13 @@ use App\Models\CoverAssignment;
 use App\Models\Crane;
 use App\Models\Employee;
 use App\Models\LeaveType;
+use App\Models\ShiftType;
 use App\Models\Site;
 use App\Models\WorkGroup;
 use App\Services\HomeFigures;
 use App\Services\LeaveRequests;
+use App\Services\RosterApprover;
+use App\Services\RosterEditor;
 use App\Services\RosterGenerator;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -159,6 +162,92 @@ class HomeDashboardTest extends TestCase
         $this->at('07:00', 1);
         $today = $this->shown('today');
         $this->assertSame([$this->date(1), 0], [$today['date'], $today['elapsed']]);
+    }
+
+    /**
+     * The five groups' rosters, approved with a colleague of the first group on each of these extra shifts on the first
+     * day.
+     *
+     * @param  array<string, array{string, string, string}>  $extras  The name, start and end of each, by its code.
+     */
+    private function publishedWithExtras(array $extras): void
+    {
+        $group = $this->fiveGroups()[0];
+
+        foreach ($extras as $code => [$name, $starts, $ends]) {
+            ShiftType::query()->create(['code' => $code, 'name' => $name, 'starts_at' => $starts, 'ends_at' => $ends, 'color' => 'teal', 'is_active' => true]);
+            $this->member($group, "زميل {$name}");
+        }
+
+        $rosters = app(RosterGenerator::class)->generateAll($this->start(), $this->start()->addDays(4), $this->admin)['rosters'];
+        $roster = collect($rosters)->firstWhere('work_group_id', $group->getKey());
+
+        foreach ($extras as $code => [$name]) {
+            app(RosterEditor::class)->setShift($this->entry($roster, "زميل {$name}"), $this->shift($code), 'مساعدة');
+        }
+
+        foreach ($rosters as $each) {
+            app(RosterApprover::class)->approve($each->latestVersion(), $this->admin, 'اعتماد');
+        }
+    }
+
+    /** @return list<string> The shifts the marker of the time now is on. */
+    private function marked(): array
+    {
+        $today = $this->shown('today');
+
+        return array_column(array_filter(
+            $today['shifts'],
+            fn (array $shift): bool => $shift['from'] <= $today['elapsed'] && $today['elapsed'] < $shift['from'] + $shift['minutes'],
+        ), 'name');
+    }
+
+    public function test_the_marker_is_on_the_shifts_at_work_when_extra_ones_run_beside_the_day(): void
+    {
+        $this->publishedWithExtras(['four' => ['4 الى 12', '16:00', '00:00'], 'six' => ['6 الى 2', '18:00', '02:00']]);
+
+        foreach ([
+            '10:00' => ['نهار'],
+            '16:30' => ['أول ليل', '4 الى 12'],
+            '20:00' => ['أول ليل', '4 الى 12', '6 الى 2'],
+            '23:30' => ['4 الى 12', '6 الى 2', 'آخر ليل'],
+        ] as $time => $names) {
+            $this->at($time);
+            $this->assertSame($names, $this->marked(), $time);
+        }
+
+        $this->at('01:00', 1);
+        $this->assertSame(['6 الى 2', 'آخر ليل'], $this->marked());
+
+        $this->at('05:48', 1);
+        $this->assertSame(['آخر ليل'], $this->marked());
+        // 22 hours and 48 minutes of 24.
+        $this->actingAs($this->admin)->get('/admin')->assertSee('style="inset-inline-start: 95%"', escape: false);
+    }
+
+    public function test_shifts_at_the_same_time_are_one_under_the_other(): void
+    {
+        $this->publishedWithExtras(['four' => ['4 الى 12', '16:00', '00:00'], 'six' => ['6 الى 2', '18:00', '02:00']]);
+        $this->at('10:00');
+
+        $this->assertSame(
+            ['نهار' => 0, 'أول ليل' => 0, '4 الى 12' => 1, '6 الى 2' => 2, 'آخر ليل' => 0],
+            array_column($this->shown('today')['shifts'], 'lane', 'name'),
+        );
+    }
+
+    public function test_an_extra_shift_that_begins_before_the_day_does_not_begin_it(): void
+    {
+        $this->publishedWithExtras(['early' => ['6 الى 2', '06:00', '14:00']]);
+
+        $this->at('06:30', 1);
+        $this->assertSame($this->date(), $this->shown('today')['date']);
+        $this->assertSame(['آخر ليل'], $this->marked());
+
+        $this->at('07:30');
+        $today = $this->shown('today');
+        $this->assertSame([$this->date(), 90, 1500], [$today['date'], $today['elapsed'], $today['minutes']]);
+        $this->assertSame(['6 الى 2', 'نهار'], $this->marked());
     }
 
     public function test_after_midnight_the_leaves_are_those_of_the_new_day(): void

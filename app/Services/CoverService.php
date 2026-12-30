@@ -141,6 +141,7 @@ class CoverService
         $start = CarbonImmutable::parse($day->toDateString().' '.$shift->starts_at);
 
         $entry->fill([
+            'own_day_off' => $entry->exists ? $entry->ownDayOff() : $this->ownDayOff($cover->employee_id, $day),
             'shift_type_id' => $shift->getKey(),
             'off_label' => null,
             'status' => RosterEntry::STATUS_COVER,
@@ -148,6 +149,18 @@ class CoverService
             'starts_at' => $start->toDateTimeString(),
             'ends_at' => $start->addMinutes($shift->durationMinutes())->toDateTimeString(),
         ])->save();
+    }
+
+    /** The name of the day off someone has on the roster of their own group, or null when they work that day. */
+    private function ownDayOff(int $employeeId, CarbonImmutable $day): ?string
+    {
+        return RosterEntry::query()
+            ->whereIn('roster_version_id', RosterVersion::currentIds())
+            ->where('employee_id', $employeeId)
+            ->whereDate('work_date', $day->toDateString())
+            ->where('status', RosterEntry::STATUS_OFF)
+            ->first()
+            ?->ownDayOff();
     }
 
     public function reject(CoverAssignment $cover, User $by, string $reason): CoverAssignment
@@ -224,6 +237,7 @@ class CoverService
                     'shift_type_id' => null,
                     'call_sign_id' => null,
                     'off_label' => $dayOff,
+                    'own_day_off' => null,
                     'status' => RosterEntry::STATUS_OFF,
                     'source' => RosterEntry::SOURCE_PATTERN,
                     'starts_at' => null,

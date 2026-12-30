@@ -6,6 +6,7 @@ use App\Enums\AdminNavigation;
 use App\Enums\EmployeeStatus;
 use App\Enums\WorkType;
 use App\Filament\Resources\DayStaff\Pages\ManageDayStaff;
+use App\Filament\Resources\Employees\Schemas\EmployeeForm;
 use App\Filament\Resources\LeaveBalances\LeaveBalanceResource;
 use App\Models\DaySchedule;
 use App\Models\Employee;
@@ -66,11 +67,11 @@ class DayStaffResource extends Resource
     public static function form(Schema $schema): Schema
     {
         return $schema->components([
-            TextInput::make('employee_number')->label('الرقم الوظيفي')->required()->maxLength(40)
-                ->unique(table: Employee::class, column: 'employee_number', ignoreRecord: true),
+            EmployeeForm::numberInput(),
             TextInput::make('full_name')->label('الاسم الكامل')->required()->maxLength(160),
             TextInput::make('job_title')->label('المسمى الوظيفي')->maxLength(120),
             TextInput::make('phone')->label('رقم الهاتف')->tel()->maxLength(30),
+            EmployeeForm::usernameInput(),
             Select::make('status')->label('الحالة')->options(EmployeeStatus::class)->default(EmployeeStatus::Active)->required(),
             DatePicker::make('start_date')->label('تاريخ المباشرة')->native(false),
             TextInput::make('starts_at')->label('بداية الدوام')->type('time')->required(),
@@ -101,7 +102,7 @@ class DayStaffResource extends Resource
                     ->label('تعديل')
                     ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)
                     ->fillForm(fn (Employee $record): array => [
-                        ...$record->only(['employee_number', 'full_name', 'job_title', 'phone', 'status', 'start_date']),
+                        ...$record->only(['employee_number', 'full_name', 'job_title', 'phone', 'system_username', 'status', 'start_date']),
                         'starts_at' => $record->daySchedule?->starts_at,
                         'ends_at' => $record->daySchedule?->ends_at,
                         'working_weekdays' => $record->daySchedule?->working_weekdays ?? [],
@@ -145,7 +146,7 @@ class DayStaffResource extends Resource
                         ->color('danger')
                         ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)
                         ->requiresConfirmation()
-                        ->modalDescription('يُخفى الموظف من القوائم والجداول، ويبقى سجله (الحضور والإجازات والنقاط) للمراجعة.')
+                        ->modalDescription('يُخفى الموظف من القوائم ولا يدخل في أي جدول جديد، وتبقى الجداول الموجودة وسجله (الحضور والإجازات والنقاط) كما هي. لإعادته أضفه من جديد بالرقم الوظيفي نفسه.')
                         ->schema([
                             Textarea::make('reason')->label('سبب الحذف')->required()->maxLength(500),
                         ])
@@ -176,6 +177,7 @@ class DayStaffResource extends Resource
                 'full_name' => $data['full_name'],
                 'job_title' => $data['job_title'] ?? null,
                 'phone' => $data['phone'] ?? null,
+                'system_username' => $data['system_username'] ?? null,
                 'status' => $data['status'],
                 'start_date' => $data['start_date'] ?? null,
                 'work_type' => WorkType::Day,
@@ -184,7 +186,7 @@ class DayStaffResource extends Resource
             $before = $employee?->only(array_keys($attributes));
 
             if ($employee === null) {
-                $employee = Employee::query()->create($attributes);
+                $employee = app(EmployeeService::class)->bringBack($attributes) ?? Employee::query()->create($attributes);
             } else {
                 $employee->update($attributes);
             }

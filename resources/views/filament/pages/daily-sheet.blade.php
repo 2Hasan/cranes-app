@@ -2,6 +2,10 @@
     <div>
         <div class="ui-stack">
             <div class="ui-toolbar">
+                @if (! $editing && $this->canSeeDuties())
+                    @include('filament.rosters.modes', ['model' => 'show', 'current' => $show, 'modes' => ['schedule' => 'الجدول', 'duties' => 'الواجبات'], 'name' => 'ما يُشارك'])
+                @endif
+
                 @include('filament.rosters.modes', ['model' => 'mode', 'current' => $mode, 'modes' => ['day' => 'يوم', 'week' => 'أسبوع', 'range' => 'فترة']])
 
                 @if ($mode === 'range')
@@ -31,7 +35,7 @@
                     </div>
                 @endif
 
-                @if (! $editing)
+                @if (! $editing && ! $this->showsDuties())
                     <label class="ui-check">
                         <input type="checkbox" wire:model.live="withOff">
                         <span>إظهار من ليست لديه نوبة</span>
@@ -60,7 +64,7 @@
                 {{-- The pictures on their way, then the button for a phone that only opens its share window on a tap. --}}
                 <div
                     wire:ignore
-                    wire:key="pictures-{{ $this->shareLabel() }}-{{ $withOff ? 'all' : 'shifts' }}"
+                    wire:key="pictures-{{ $show }}-{{ $this->shareLabel() }}-{{ $withOff ? 'all' : 'shifts' }}"
                     class="ui-note"
                     role="status"
                     x-data="{ made: 0, total: 0, files: null }"
@@ -72,15 +76,27 @@
                     <button type="button" class="ui-target is-main" x-show="files" x-on:click="window.sharePictures(files)">مشاركة الصور</button>
                 </div>
 
-                @include('reports.sheet-style')
+                @if ($this->showsDuties())
+                    @include('reports.duty-style')
 
-                <div class="ui-paper">
-                    <div id="daily-sheet-printable">
-                        @foreach ($this->sheets() as $sheet)
-                            @include('reports.daily-sheet-body', ['sheet' => $sheet])
-                        @endforeach
+                    <div class="ui-paper is-wide" wire:key="duties">
+                        <div id="daily-sheet-printable" data-width="1100">
+                            @foreach ($this->duties() as $sheet)
+                                @include('reports.duty-sheet', ['sheet' => $sheet, 'withFooter' => true])
+                            @endforeach
+                        </div>
                     </div>
-                </div>
+                @else
+                    @include('reports.sheet-style')
+
+                    <div class="ui-paper" wire:key="schedule">
+                        <div id="daily-sheet-printable">
+                            @foreach ($this->sheets() as $sheet)
+                                @include('reports.daily-sheet-body', ['sheet' => $sheet])
+                            @endforeach
+                        </div>
+                    </div>
+                @endif
             @endif
         </div>
 

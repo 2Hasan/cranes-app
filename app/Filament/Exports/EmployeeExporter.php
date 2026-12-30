@@ -17,6 +17,8 @@ class EmployeeExporter extends Exporter
             ExportColumn::make('employee_number')->label('الرقم الوظيفي'),
             ExportColumn::make('full_name')->label('الاسم الكامل'),
             ExportColumn::make('job_title')->label('المسمى الوظيفي'),
+            ExportColumn::make('phone')->label('رقم الهاتف'),
+            ExportColumn::make('system_username')->label('اسم المستخدم'),
             ExportColumn::make('department.name')->label('الإدارة'),
             ExportColumn::make('section.name')->label('القسم'),
             ExportColumn::make('work_type')

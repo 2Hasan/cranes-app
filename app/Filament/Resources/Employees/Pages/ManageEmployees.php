@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Employees\Pages;
 use App\Filament\Exports\EmployeeExporter;
 use App\Filament\Resources\Employees\EmployeeResource;
 use App\Filament\Resources\Employees\Schemas\EmployeeForm;
+use App\Models\Employee;
 use App\Services\EmployeeImporter;
 use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
@@ -13,6 +14,7 @@ use Filament\Forms\Components\FileUpload;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ManageRecords;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 
 class ManageEmployees extends ManageRecords
 {
@@ -24,7 +26,7 @@ class ManageEmployees extends ManageRecords
             CreateAction::make()
                 ->label('إضافة موظف')
                 ->visible(fn (): bool => auth()->user()?->can('employees.manage') ?? false)
-                ->using(fn (array $data) => EmployeeForm::save(null, $data)),
+                ->using(fn (CreateAction $action, array $data): Employee => EmployeeForm::add($action, fn (): Employee => EmployeeForm::save(null, $data))),
             Action::make('previewImport')
                 ->label('معاينة استيراد Excel')
                 ->modalSubmitActionLabel('معاينة')
@@ -63,7 +65,8 @@ class ManageEmployees extends ManageRecords
 
                     Notification::make()
                         ->title("المعاينة جاهزة: إضافة {$preview['created']} وتحديث {$preview['updated']}")
-                        ->body('اضغط "تأكيد الاستيراد" لتنفيذه. تبقى المعاينة 30 دقيقة.')
+                        ->body(($preview['returning'] === [] ? '' : 'محذوفون يعودون بسجلهم السابق: '.implode('، ', $preview['returning']).'. ')
+                            .'اضغط "تأكيد الاستيراد" لتنفيذه. تبقى المعاينة 30 دقيقة.')
                         ->success()
                         ->send();
                 }),
@@ -82,7 +85,18 @@ class ManageEmployees extends ManageRecords
                         return;
                     }
 
-                    $result = app(EmployeeImporter::class)->import($rows);
+                    try {
+                        $result = app(EmployeeImporter::class)->import($rows);
+                    } catch (ValidationException $exception) {
+                        Notification::make()
+                            ->title('لم يُستورد أي موظف')
+                            ->body(collect($exception->errors())->flatten()->implode("\n"))
+                            ->danger()
+                            ->persistent()
+                            ->send();
+
+                        return;
+                    }
 
                     Notification::make()
                         ->title("تم الاستيراد: إضافة {$result['created']} وتحديث {$result['updated']}")

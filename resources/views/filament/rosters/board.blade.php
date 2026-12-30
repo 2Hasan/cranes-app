@@ -2,9 +2,10 @@
      leave under a blank line, and those with no shift below. On a phone the columns go one under the other. A person is
      tapped to pick them, and a picked one is moved with «نقل إلى هنا». When the roster is not open for changes, those
      tapped are picked for a note.
-     Needs: $sheet (a day of DailySheet), $canEdit and $picked (as picked() gives it, or null). Takes $canNote. --}}
+     Needs: $sheet (a day of DailySheet), $canEdit and $picked (as picked() gives it, or null). Takes $canNote, and
+     $swapsSign when the next tap swaps call signs, so there is nowhere to move to. --}}
 @php($canNote = $canNote ?? false)
-@php($onThisDay = $picked !== null && $picked['date'] === $sheet['date'])
+@php($onThisDay = $picked !== null && ! ($swapsSign ?? false) && $picked['date'] === $sheet['date'])
 
 <section class="ui-board" wire:key="board-{{ $sheet['date'] }}"
     @if ($canEdit || $canNote) x-data x-on:click="const cell = $event.target.closest('[data-entry]'); if (cell) $wire.{{ $canEdit ? 'clickCell' : 'pickForNote' }}(Number(cell.dataset.entry))" @endif>
@@ -26,12 +27,11 @@
                     <div class="ui-column-head">
                         <span class="ui-column-name">نوبة {{ $shift['name'] }}</span>
                         <span class="ui-column-hours" dir="ltr">{{ $shift['hours'] }}</span>
-                        <span class="ui-column-group">{{ $shift['groups'] }}</span>
                     </div>
 
                     @foreach ($people as $line => $cell)
                         @if ($cell !== null)
-                            @include('filament.rosters.person', ['cell' => $cell])
+                            @include('filament.rosters.person', ['cell' => $cell, 'withGroup' => true])
                         @elseif ($line === $blank && $isTarget)
                             <button type="button" class="ui-person ui-drop" wire:click="moveHere(@js($sheet['date']), @js($shift['id']))">نقل إلى هنا</button>
                         @else

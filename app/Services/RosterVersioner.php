@@ -7,6 +7,7 @@ use App\Models\Roster;
 use App\Models\RosterEntry;
 use App\Models\RosterVersion;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -21,7 +22,10 @@ class RosterVersioner
     /** Starts the state diff() gives a day off under its own name, such as the cycle's «إجازة شفت». */
     private const NAMED_OFF = 'off:named:';
 
-    public function __construct(private AuditLogger $audit) {}
+    public function __construct(
+        private AuditLogger $audit,
+        private CompensatoryDays $compensatory,
+    ) {}
 
     /**
      * The words for the named days off among some changes, to add to the words for the other states.
@@ -117,6 +121,8 @@ class RosterVersioner
                 'approved_at' => now(),
             ]);
 
+            $this->compensatory->settle($version, $published, $by);
+
             $this->audit->record(
                 action: 'roster.amend',
                 subject: $version,
@@ -159,6 +165,7 @@ class RosterVersioner
                     'shift_type_id' => $entry->shift_type_id,
                     'call_sign_id' => $entry->call_sign_id,
                     'off_label' => $entry->off_label,
+                    'own_day_off' => $entry->own_day_off,
                     'status' => $entry->status,
                     'source' => $entry->source,
                     'starts_at' => $entry->starts_at?->toDateTimeString(),
@@ -278,7 +285,8 @@ class RosterVersioner
 
     /**
      * Deletes the roster of a period for every group, approved or not, with all its versions. Leave, covers, points and
-     * day notes are kept on their own and stay. Only the system admin may, and only with a reason.
+     * day notes are kept on their own and stay. A compensatory day earned on the roster stays for a day already worked,
+     * and is taken back from today on. Only the system admin may, and only with a reason.
      */
     public function deletePeriod(Roster $roster, User $by, string $reason): void
     {
@@ -300,11 +308,14 @@ class RosterVersioner
     private function erase(Roster $roster, User $by, string $action, ?string $reason = null): void
     {
         DB::transaction(function () use ($roster, $by, $action, $reason): void {
+            $published = $roster->publishedVersion();
+            $worked = $published === null ? [] : $this->compensatory->workedIn($published, CarbonImmutable::today());
             $entries = RosterEntry::query()->whereIn('roster_version_id', $roster->versions()->select('id'));
 
             CallSignUsage::query()->whereIn('roster_entry_id', $entries->clone()->select('id'))->delete();
             $entries->delete();
             $roster->versions()->delete();
+            $this->compensatory->settleDays($worked, $by);
 
             $this->audit->record(
                 action: $action,

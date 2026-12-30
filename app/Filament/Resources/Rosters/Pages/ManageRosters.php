@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Rosters\Pages;
 
+use App\Enums\EmployeeStatus;
 use App\Filament\Resources\Rosters\RosterResource;
 use App\Models\CallSign;
 use App\Models\EmployeeCallSignPin;
@@ -269,6 +270,7 @@ class ManageRosters extends ManageRecords
         $groups = app(GroupRotation::class)->groups();
         $people = EmployeeGroupAssignment::query()
             ->whereIn('work_group_id', $groups->modelKeys())
+            ->whereHas('employee', fn (Builder $employees) => $employees->where('status', EmployeeStatus::Active))
             ->whereDate('starts_on', '<=', $to->toDateString())
             ->where(fn (Builder $open) => $open->whereNull('ends_on')->orWhereDate('ends_on', '>=', $from->toDateString()))
             ->distinct()

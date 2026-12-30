@@ -11,8 +11,8 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
 /**
- * A day's sheet of all the groups together, laid out as the printed one: a name and a call-sign column for each shift
- * under its group's letter, then those on leave with the type of leave. The roster page, the shared sheet, its PDF and
+ * A day's sheet of all the groups together, laid out as the printed one: for each shift the names, each with the letter
+ * of its group and the call sign, then those on leave with the type of leave. The roster page, the shared sheet, its PDF and
  * the home page all show this one.
  */
 class DailySheet
@@ -24,14 +24,14 @@ class DailySheet
     ) {}
 
     /**
-     * The sheet of one day. Only published schedules are on it; with $editing it shows the newest version of each
-     * roster instead, drafts included, so the page can change them.
+     * The sheet of one day. Only published schedules are on it, without the extra shifts nobody is on that day; with
+     * $editing it shows the newest version of each roster and every shift instead, so the page can change them.
      *
      * @return array<string, mixed> As {@see days()} gives each one.
      */
     public function build(CarbonImmutable $day, bool $editing = false): array
     {
-        return $this->days($editing ? $this->selection->newest($day, $day) : $this->selection->published($day, $day))[0];
+        return $this->between($day, $day, $editing)[0];
     }
 
     /**
@@ -41,7 +41,9 @@ class DailySheet
      */
     public function between(CarbonImmutable $from, CarbonImmutable $to, bool $editing = false): array
     {
-        return $this->days($editing ? $this->selection->newest($from, $to) : $this->selection->published($from, $to));
+        return $editing
+            ? $this->days($this->selection->newest($from, $to))
+            : $this->days($this->selection->published($from, $to), withEmptyExtras: false);
     }
 
     /**
@@ -49,6 +51,7 @@ class DailySheet
      * type of leave, and its note is the task written for them that day.
      *
      * @param  array<string, list<int>>  $versionIds  The versions on show, by date.
+     * @param  bool  $withEmptyExtras  Whether an extra shift has its column on a day nobody is on it.
      * @return list<array{
      *     date: string, weekday: string, date_label: string, has_roster: bool,
      *     shifts: list<array{id: int, code: string, name: string, hours: string, groups: string, people: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string}>, away: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string}>}>,
@@ -56,7 +59,7 @@ class DailySheet
      *     off: list<array{label: string, groups: string, people: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string}>}>
      * }>
      */
-    public function days(array $versionIds): array
+    public function days(array $versionIds, bool $withEmptyExtras = true): array
     {
         if ($versionIds === []) {
             return [];
@@ -70,14 +73,32 @@ class DailySheet
             ->filter(fn (LeaveRequest $leave): bool => $leave->employee?->work_type === WorkType::Shift);
         $notes = $this->notes->between(CarbonImmutable::parse(min($dates)), CarbonImmutable::parse(max($dates)));
 
-        return array_map(fn (string $date): array => $this->day(
-            CarbonImmutable::parse($date),
-            $entries->get($date, collect()),
-            $leaves->filter(fn (LeaveRequest $leave, string $key): bool => str_ends_with($key, '|'.$date))->values(),
-            $shifts,
-            $notes,
-            $versionIds[$date] !== [],
-        ), $dates);
+        return array_map(function (string $date) use ($entries, $leaves, $shifts, $withEmptyExtras, $notes, $versionIds): array {
+            $onDay = $entries->get($date, collect());
+
+            return $this->day(
+                CarbonImmutable::parse($date),
+                $onDay,
+                $leaves->filter(fn (LeaveRequest $leave, string $key): bool => str_ends_with($key, '|'.$date))->values(),
+                $withEmptyExtras ? $shifts : $this->inUse($shifts, $onDay),
+                $notes,
+                $versionIds[$date] !== [],
+            );
+        }, $dates);
+    }
+
+    /**
+     * The shifts of a day without the extra ones nobody is on. When there would be none left, all of them stay.
+     *
+     * @param  Collection<int, ShiftType>  $shifts
+     * @param  Collection<int, RosterEntry>  $entries  The day's entries.
+     * @return Collection<int, ShiftType>
+     */
+    private function inUse(Collection $shifts, Collection $entries): Collection
+    {
+        $inUse = $shifts->reject(fn (ShiftType $shift): bool => $shift->isExtra() && ! $entries->contains('shift_type_id', $shift->getKey()));
+
+        return $inUse->isEmpty() ? $shifts : $inUse;
     }
 
     /**
@@ -105,7 +126,7 @@ class DailySheet
     private function day(CarbonImmutable $day, Collection $entries, Collection $leaves, Collection $shifts, Collection $notes, bool $hasRoster): array
     {
         $noteOf = fn (int $employeeId): ?string => $notes->get(Schedule::key($employeeId, $day->toDateString()));
-        $cell = fn (RosterEntry $entry): array => $this->cell($entry, $noteOf($entry->employee_id));
+        $cell = fn (RosterEntry $entry): array => $this->cell($entry, $day, $noteOf($entry->employee_id));
         $entries = $entries->sortBy([
             fn (RosterEntry $a, RosterEntry $b): int => ($a->callSign->sort_order ?? PHP_INT_MAX) <=> ($b->callSign->sort_order ?? PHP_INT_MAX),
             fn (RosterEntry $a, RosterEntry $b): int => $a->employee->full_name <=> $b->employee->full_name,
@@ -131,7 +152,7 @@ class DailySheet
         $others = $restingOnLeave->map($cell)->concat(
             $leaves->reject(fn (LeaveRequest $leave): bool => $listed->contains($leave->employee_id)
                 || $restingOnLeave->contains('employee_id', $leave->employee_id))
-                ->map(fn (LeaveRequest $leave): array => $this->leaveCell($leave, $noteOf($leave->employee_id))),
+                ->map(fn (LeaveRequest $leave): array => $this->leaveCell($leave, $day, $noteOf($leave->employee_id))),
         );
 
         foreach ($columns === [] ? [] : $others as $other) {
@@ -193,7 +214,7 @@ class DailySheet
     }
 
     /** @return array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string} */
-    private function cell(RosterEntry $entry, ?string $note): array
+    private function cell(RosterEntry $entry, CarbonImmutable $day, ?string $note): array
     {
         return [
             'entry_id' => $entry->getKey(),
@@ -204,7 +225,10 @@ class DailySheet
                 $entry->stateKey() === RosterEntry::STATUS_OFF => '',
                 default => $entry->stateLabel(),
             },
-            'group' => $entry->version->roster->group->letter(),
+            // Someone covering is on another group's roster, and keeps the letter of their own.
+            'group' => $entry->status === RosterEntry::STATUS_COVER
+                ? $entry->employee->groupOn($day)?->letter() ?? ''
+                : $entry->version->roster->group->letter(),
             'kind' => $entry->stateKey(),
             'cover' => $entry->status === RosterEntry::STATUS_COVER,
             'note' => $note,
@@ -212,14 +236,14 @@ class DailySheet
     }
 
     /** @return array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string} */
-    private function leaveCell(LeaveRequest $leave, ?string $note): array
+    private function leaveCell(LeaveRequest $leave, CarbonImmutable $day, ?string $note): array
     {
         return [
             'entry_id' => null,
             'employee_id' => $leave->employee_id,
             'name' => $leave->employee->full_name,
             'code' => $leave->leaveType->label(),
-            'group' => '',
+            'group' => $leave->employee->groupOn($day)?->letter() ?? '',
             'kind' => RosterEntry::STATUS_LEAVE,
             'cover' => false,
             'note' => $note,

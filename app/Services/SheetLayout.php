@@ -11,6 +11,9 @@ class SheetLayout
     /** The printed sheet always has at least this many lines, so a short day still looks like the sheet. */
     public const MIN_LINES = 6;
 
+    /** The code the duties sheet carries as a form. */
+    public const DUTY_FORM = 'TSD/F12/V02';
+
     /**
      * Lays the cells out as table lines, one column for each list. Missing cells on a line are null.
      *

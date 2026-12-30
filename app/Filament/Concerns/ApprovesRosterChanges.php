@@ -2,12 +2,16 @@
 
 namespace App\Filament\Concerns;
 
+use App\Models\RosterEntry;
 use App\Models\RosterVersion;
+use App\Services\CompensatoryDays;
 use App\Services\RosterApprover;
 use App\Services\RosterChanges;
 use App\Services\RosterChecker;
 use App\Services\RosterVersioner;
+use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\Textarea;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\View\View;
@@ -44,15 +48,24 @@ trait ApprovesRosterChanges
             ]))
             ->modalSubmitActionLabel('اعتماد')
             ->modalSubmitAction(fn (Action $action): Action|false => $this->checked($this->drafts())['blocks'] === [] ? $action : false)
-            ->schema(fn (): array => $this->checked($this->drafts())['warnings'] === [] ? [] : [
+            ->schema(fn (): array => [
+                CheckboxList::make('compensated')
+                    ->label('تُضاف إجازة تعويضية')
+                    ->helperText('لأن النوبة في يوم راحتهم أو إجازة الشفت. أزل العلامة عمن لا يستحقها، مثل من بدّل يومه باتفاق.')
+                    ->options(fn (): array => $this->compensated())
+                    ->default(fn (): array => array_keys($this->compensated()))
+                    ->visible(fn (): bool => $this->compensated() !== []),
                 Textarea::make('reason')
                     ->label('سبب الاعتماد مع وجود التنبيهات')
+                    ->visible(fn (): bool => $this->checked($this->drafts())['warnings'] !== [])
                     ->required()
                     ->maxLength(500),
             ])
             ->action(function (array $data, Action $action): void {
+                $uncompensated = array_diff(array_keys($this->compensated()), array_map(intval(...), $data['compensated'] ?? []));
+
                 try {
-                    app(RosterApprover::class)->approveAll($this->drafts(), auth()->user(), $data['reason'] ?? null);
+                    app(RosterApprover::class)->approveAll($this->drafts(), auth()->user(), $data['reason'] ?? null, $uncompensated);
                 } catch (ValidationException $exception) {
                     $this->notifyRefused('لم يُعتمد الجدول', $exception);
 
@@ -90,6 +103,20 @@ trait ApprovesRosterChanges
             });
     }
 
+    /** @return array<int, string> Who the approval gives a compensatory day, each with the day off they work on. */
+    private function compensated(): array
+    {
+        return app(CompensatoryDays::class)->dueIn($this->drafts())
+            ->mapWithKeys(fn (RosterEntry $entry): array => [$entry->getKey() => sprintf(
+                '%s، %s %s (%s)',
+                $entry->employee->full_name,
+                CarbonImmutable::instance($entry->work_date)->locale('ar')->translatedFormat('l'),
+                $entry->work_date->format('j/n'),
+                $entry->own_day_off,
+            )])
+            ->all();
+    }
+
     /** @return Collection<int, RosterVersion> The drafts on top of an approved roster. */
     protected function waitingChanges(): Collection
     {
@@ -101,7 +128,7 @@ trait ApprovesRosterChanges
     protected function setEditing(bool $editing): void
     {
         $this->editing = $editing;
-        $this->swapFirst = null;
+        $this->clearSwapFirst();
         $this->lastSwap = null;
         $this->notePicks = [];
         $this->dropUnchangedDrafts();

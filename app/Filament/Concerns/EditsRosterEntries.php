@@ -7,11 +7,16 @@ use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\RosterEntry;
 use App\Models\ShiftType;
+use App\Services\ArabicCount;
 use App\Services\CallSigns;
+use App\Services\CompensatoryDays;
+use App\Services\LeaveAvailability;
+use App\Services\LeaveLedger;
 use App\Services\LeaveRequests;
 use App\Services\RosterEditor;
 use App\Services\RosterSuggester;
 use App\Services\Schedule;
+use App\Services\SheetLayout;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
@@ -19,7 +24,9 @@ use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Utilities\Get;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -28,8 +35,8 @@ use Livewire\Attributes\Locked;
 
 /**
  * Editing the roster by tapping a person. A second tap on someone else swaps the two, and the panel at the bottom moves
- * the picked one to another shift or to rest, gives them a leave, changes their call sign or finds them a cover. Shared
- * by the roster page and the shared daily sheet.
+ * the picked one to another shift or to rest, gives them a leave, changes their call sign, swaps it with someone's or
+ * finds them a cover. Shared by the roster page and the shared daily sheet.
  */
 trait EditsRosterEntries
 {
@@ -37,10 +44,15 @@ trait EditsRosterEntries
     #[Locked]
     public ?int $swapFirst = null;
 
+    /** Whether the next tap takes the call sign of the picked person, and not their shift. */
+    #[Locked]
+    public bool $swapsSign = false;
+
     /**
-     * The last swap or move made and not yet undone: the entries as they were, the reason given, and its text for the bar.
+     * The last swap or move made and not yet undone: the entries as they were, the reason given, and its text for the
+     * bar, with a note when it takes someone's day off. A swap of call signs says so, and is undone by swapping them again.
      *
-     * @var array{entries: list<array<string, mixed>>, reason: ?string, label: string, title: string}|null
+     * @var array{entries: list<array<string, mixed>>, reason: ?string, label: string, title: string, note?: ?string, signs?: bool}|null
      */
     #[Locked]
     public ?array $lastSwap = null;
@@ -71,12 +83,20 @@ trait EditsRosterEntries
 
         if ($this->swapFirst === null || $this->swapFirst === $entryId) {
             $this->swapFirst = $this->swapFirst === null ? $entryId : null;
+            $this->swapsSign = false;
 
             return;
         }
 
         $pair = ['first' => $this->swapFirst, 'second' => $entryId];
-        $this->swapFirst = null;
+        $swapsSign = $this->swapsSign;
+        $this->clearSwapFirst();
+
+        if ($swapsSign) {
+            $this->swapSigns($pair['first'], $pair['second']);
+
+            return;
+        }
 
         $first = $this->entryWithLeave($pair['first']);
         $second = $this->entryWithLeave($pair['second']);
@@ -209,6 +229,12 @@ trait EditsRosterEntries
             });
     }
 
+    /** Makes the next tap swap the picked person's call sign, and only that, with whoever is tapped. */
+    public function startSignSwap(): void
+    {
+        $this->swapsSign = $this->picked()['can_sign'] ?? false;
+    }
+
     /** Opens one of the panel's windows for the picked person: giveLeave, changeSign or suggestCover. */
     public function openForPicked(string $action): void
     {
@@ -232,14 +258,19 @@ trait EditsRosterEntries
 
                 return ['leave_from' => $date, 'leave_to' => $date];
             })
-            ->schema([
-                Select::make('leave_type_id')
+            ->schema(fn (array $arguments): array => [
+                ToggleButtons::make('leave_type_id')
                     ->label('نوع الإجازة')
                     ->options(fn (): array => $this->leaveTypeOptions())
+                    ->inline()
                     ->live()
+                    ->helperText(fn (Get $get): ?string => $this->balanceAfterLeave((int) $arguments['entry'], $get))
                     ->required(),
-                DatePicker::make('leave_from')->label('من')->native(false)->required(),
-                DatePicker::make('leave_to')->label('إلى')->native(false)->afterOrEqual('leave_from')->required(),
+                Grid::make(['default' => 2])->schema([
+                    DatePicker::make('leave_from')->label('من')->native(false)->live()->required(),
+                    DatePicker::make('leave_to')->label('إلى')->native(false)->live()->afterOrEqual('leave_from')->required(),
+                ]),
+                Textarea::make('notes')->label('السبب (اختياري)')->rows(2)->maxLength(1000),
                 FileUpload::make('attachments')
                     ->label('المستند (مثل التقرير الطبي)')
                     ->multiple()
@@ -250,7 +281,11 @@ trait EditsRosterEntries
                     ->visible(fn (Get $get): bool => $this->needsAttachment($get('leave_type_id')))
                     ->required(fn (Get $get): bool => $this->needsAttachment($get('leave_type_id'))),
                 Textarea::make('reason')
-                    ->label('سبب الاستثناء (يُطلب عند وجود تحذير)')
+                    ->label('سبب الاستثناء')
+                    ->helperText(fn (Get $get): string => implode(' ', $this->leaveWarnings((int) $arguments['entry'], $get)))
+                    ->visible(fn (Get $get): bool => $this->leaveWarnings((int) $arguments['entry'], $get) !== [])
+                    ->rows(2)
+                    ->required()
                     ->maxLength(500),
             ])
             ->action(function (array $arguments, array $data, Action $action): void {
@@ -264,7 +299,7 @@ trait EditsRosterEntries
                             $type,
                             CarbonImmutable::parse($data['leave_from']),
                             CarbonImmutable::parse($data['leave_to']),
-                            'أُضيفت من جدول النوبات',
+                            filled($data['notes'] ?? null) ? $data['notes'] : 'أُضيفت من جدول النوبات',
                             auth()->user(),
                             collect($data['attachments'] ?? [])
                                 ->map(fn (string $path): array => ['path' => $path, 'name' => basename($path)])
@@ -300,7 +335,7 @@ trait EditsRosterEntries
                     ->label('النداء')
                     ->options(fn (): array => CallSign::query()->where('is_active', true)->orderBy('sort_order')->pluck('code', 'id')->all())
                     ->required(),
-                Textarea::make('reason')->label('سبب التغيير')->required()->maxLength(500),
+                Textarea::make('reason')->label('سبب التغيير (اختياري)')->maxLength(500),
             ])
             ->action(function (array $arguments, array $data, Action $action): void {
                 try {
@@ -310,7 +345,7 @@ trait EditsRosterEntries
                         $this->swapTarget(RosterEntry::query()->findOrFail($arguments['entry'])),
                         CallSign::query()->findOrFail($data['call_sign_id']),
                         auth()->user(),
-                        $data['reason'],
+                        $data['reason'] ?? null,
                     ));
                 } catch (ValidationException $exception) {
                     $this->notifyRefused('لم يُحفظ النداء', $exception);
@@ -390,7 +425,12 @@ trait EditsRosterEntries
         $this->lastSwap = null;
 
         try {
-            app(RosterEditor::class)->restore($swap['entries'], $swap['reason']);
+            $swap['signs'] ?? false
+                ? app(CallSigns::class)->swap(...array_map(
+                    fn (array $entry): RosterEntry => RosterEntry::query()->findOrFail($entry['id']),
+                    $swap['entries'],
+                ))
+                : app(RosterEditor::class)->restore($swap['entries'], $swap['reason']);
         } catch (ValidationException $exception) {
             $this->notifyRefused('لم يتم التراجع', $exception);
 
@@ -408,6 +448,7 @@ trait EditsRosterEntries
     public function clearSwapFirst(): void
     {
         $this->swapFirst = null;
+        $this->swapsSign = false;
     }
 
     /**
@@ -478,8 +519,43 @@ trait EditsRosterEntries
             $editor->swap($entries[0], $entries[1], $reason);
 
             // A cancelled leave gave its balance back, and putting the shifts back would not approve it again.
-            return $endsLeave ? null : $undo;
+            return $endsLeave ? null : [...$undo, 'note' => $this->compensationNote($entries)];
         });
+    }
+
+    /** Gives each of two people the other one's call sign. It is undone like any other swap. */
+    private function swapSigns(int $first, int $second): void
+    {
+        try {
+            $this->refuseUnlessOpen();
+
+            // One transaction, so a refused swap also takes back a draft that was started for it.
+            $this->lastSwap = DB::transaction(function () use ($first, $second): array {
+                if ($this->entryWithLeave($first)->isOnLeave() || $this->entryWithLeave($second)->isOnLeave()) {
+                    throw ValidationException::withMessages(['call_sign' => 'أحد الموظفين في إجازة، فليس له نداء في هذا اليوم.']);
+                }
+
+                $entries = array_map(
+                    fn (int $id): RosterEntry => $this->swapTarget(RosterEntry::query()->findOrFail($id)),
+                    [$first, $second],
+                );
+
+                app(CallSigns::class)->swap($entries[0], $entries[1]);
+
+                return [
+                    'entries' => array_map(app(RosterEditor::class)->snapshot(...), $entries),
+                    'reason' => null,
+                    'title' => 'تم تبديل النداء',
+                    'label' => implode('  ↔  ', array_map(
+                        fn (RosterEntry $entry): string => $entry->employee->full_name.' ('.SheetLayout::callSignLabel($entry->fresh()->callSign?->code).')',
+                        $entries,
+                    )),
+                    'signs' => true,
+                ];
+            });
+        } catch (ValidationException $exception) {
+            $this->notifyRefused('لم يتم تبديل النداء', $exception);
+        }
     }
 
     /** @throws ValidationException */
@@ -503,8 +579,69 @@ trait EditsRosterEntries
 
             $editor->setShift($entry, $shift, $reason, $offLabel);
 
-            return $endsLeave ? null : $undo;
+            return $endsLeave ? null : [...$undo, 'note' => $this->compensationNote([$entry])];
         });
+    }
+
+    /**
+     * Who among those just moved lost a day off that the approval will make up for, or null when nobody did.
+     *
+     * @param  list<RosterEntry>  $entries
+     */
+    private function compensationNote(array $entries): ?string
+    {
+        $names = app(CompensatoryDays::class)->due(collect($entries))->map(fn (RosterEntry $entry): string => $entry->employee->full_name);
+
+        return $names->isEmpty() ? null : 'تُحتسب إجازة تعويضية عند الاعتماد: '.$names->unique()->implode('، ');
+    }
+
+    /** What the leave in the window leaves of the balance of its type. */
+    private function balanceAfterLeave(int $entryId, Get $get): ?string
+    {
+        $leave = $this->leaveInWindow($entryId, $get);
+        $type = LeaveType::query()->find($get('leave_type_id'));
+
+        if ($leave === null || $type === null) {
+            return null;
+        }
+
+        if (! $type->has_balance) {
+            return 'لا رصيد لهذا النوع، فلا يُخصم شيء.';
+        }
+
+        $balance = app(LeaveLedger::class)->balance($leave->employee, $type);
+        $days = app(LeaveRequests::class)->workingDays(
+            $leave->employee,
+            CarbonImmutable::instance($leave->starts_on),
+            CarbonImmutable::instance($leave->ends_on),
+        );
+        $say = fn (int $count): string => match (true) {
+            $count === 0 => '0',
+            $count < 0 => 'ناقص '.ArabicCount::days(-$count),
+            default => ArabicCount::days($count),
+        };
+
+        return "الرصيد الآن: {$say($balance)}، وبعد هذه الإجازة: {$say($balance - $days)}.";
+    }
+
+    /** @return list<string> What stands against the leave in the window, for which it needs a reason. */
+    private function leaveWarnings(int $entryId, Get $get): array
+    {
+        $leave = $this->leaveInWindow($entryId, $get);
+
+        return $leave === null ? [] : array_column(app(LeaveAvailability::class)->warnings($leave), 'message');
+    }
+
+    /** The leave as the window has it now, not saved, or null while its dates do not make one. */
+    private function leaveInWindow(int $entryId, Get $get): ?LeaveRequest
+    {
+        if (blank($get('leave_from')) || blank($get('leave_to')) || CarbonImmutable::parse($get('leave_to'))->lt(CarbonImmutable::parse($get('leave_from')))) {
+            return null;
+        }
+
+        $leave = new LeaveRequest(['starts_on' => $get('leave_from'), 'ends_on' => $get('leave_to')]);
+
+        return $leave->setRelation('employee', RosterEntry::query()->with('employee')->findOrFail($entryId)->employee);
     }
 
     /** Whether the page is locked now. Says why when it is. */

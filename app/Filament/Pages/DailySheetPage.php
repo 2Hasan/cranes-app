@@ -11,6 +11,8 @@ use App\Models\RosterEntry;
 use App\Models\RosterVersion;
 use App\Services\DailySheet;
 use App\Services\DailySheetPdf;
+use App\Services\DutySheet;
+use App\Services\DutySheetPdf;
 use App\Services\RosterPeriod;
 use App\Services\RosterSelection;
 use App\Services\RosterVersioner;
@@ -28,8 +30,8 @@ use Livewire\Attributes\Url;
 use UnitEnum;
 
 /**
- * The sheet of a day, a week or the days between two dates, built to be shared. What is shared is always the approved schedule. Editing here
- * changes drafts, started from the approved rosters when needed, and they show here once they are approved.
+ * The sheet of a day, a week or the days between two dates, built to be shared, as the roster or as the duties of those
+ * on it. What is shared is always the approved schedule. Editing here changes drafts, started from the approved rosters when needed, and they show here once they are approved.
  */
 class DailySheetPage extends Page
 {
@@ -64,6 +66,10 @@ class DailySheetPage extends Page
     #[Url(as: 'view')]
     public string $mode = 'day';
 
+    /** 'schedule' shows the roster and 'duties' the duties sheet, with phones and streets. The picture and the PDF follow it. */
+    #[Url]
+    public string $show = 'schedule';
+
     /** Whether the sheet also lists those with no shift that day. The picture and the PDF follow it. */
     #[Session]
     public bool $withOff = false;
@@ -76,6 +82,17 @@ class DailySheetPage extends Page
     public static function canEdit(): bool
     {
         return auth()->user()?->can('rosters.manage') ?? false;
+    }
+
+    /** The duties sheet prints phones and usernames, so it is for those who may see the employees. */
+    public static function canSeeDuties(): bool
+    {
+        return auth()->user()?->can('employees.view') ?? false;
+    }
+
+    public function showsDuties(): bool
+    {
+        return $this->show === 'duties' && ! $this->editing && self::canSeeDuties();
     }
 
     public function mount(): void
@@ -122,6 +139,16 @@ class DailySheetPage extends Page
     }
 
     /**
+     * The duties of each day on show.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function duties(): array
+    {
+        return app(DutySheet::class)->between($this->day(), $this->lastDay());
+    }
+
+    /**
      * What an approval here approves: the drafts of every group in the periods shown, so a roster is never left with
      * some of its groups approved. Only those who edit the schedule are told of them.
      *
@@ -158,7 +185,17 @@ class DailySheetPage extends Page
             : $this->day()->locale('ar')->translatedFormat('l').' '.$this->day()->format('j/n/Y');
     }
 
-    /** The name the pictures and the PDF carry: the date, or the first and last day. */
+    /** The name the pictures and the PDF carry. */
+    public function shareName(): string
+    {
+        return match (true) {
+            ! $this->showsDuties() => 'daily-sheet-'.$this->shareLabel(),
+            $this->day()->lt($this->lastDay()) => 'واجب الرافعات '.$this->shareLabel(),
+            default => 'واجب الرافعات يوم '.$this->day()->locale('ar')->translatedFormat('l').' '.$this->shareLabel(),
+        };
+    }
+
+    /** The date in the name, or the first and last day. */
     public function shareLabel(): string
     {
         return $this->day()->lt($this->lastDay())
@@ -198,17 +235,19 @@ class DailySheetPage extends Page
                 ->label('مشاركة الصورة')
                 ->icon('heroicon-o-share')
                 ->visible(fn (): bool => ! $this->editing)
-                ->actionJs(fn (): string => 'window.shareSheet('.Js::from('daily-sheet-'.$this->shareLabel()).')'),
+                ->actionJs(fn (): string => 'window.shareSheet('.Js::from($this->shareName()).')'),
             Action::make('pdf')
                 ->label('PDF')
                 ->icon('heroicon-o-document-arrow-down')
                 ->color('gray')
                 ->visible(fn (): bool => ! $this->editing)
                 ->action(fn () => response()->streamDownload(function (): void {
-                    echo $this->day()->lt($this->lastDay())
-                        ? app(DailySheetPdf::class)->renderBetween($this->day(), $this->lastDay(), $this->withOff)
-                        : app(DailySheetPdf::class)->render($this->day(), $this->withOff);
-                }, 'daily-sheet-'.$this->shareLabel().'.pdf', ['Content-Type' => 'application/pdf'])),
+                    echo match (true) {
+                        $this->showsDuties() => app(DutySheetPdf::class)->render($this->day(), $this->lastDay()),
+                        $this->day()->lt($this->lastDay()) => app(DailySheetPdf::class)->renderBetween($this->day(), $this->lastDay(), $this->withOff),
+                        default => app(DailySheetPdf::class)->render($this->day(), $this->withOff),
+                    };
+                }, $this->shareName().'.pdf', ['Content-Type' => 'application/pdf'])),
             Action::make('note')
                 ->label('مهمة أو ملاحظة')
                 ->icon('heroicon-o-chat-bubble-bottom-center-text')
@@ -220,7 +259,10 @@ class DailySheetPage extends Page
                 ->icon('heroicon-o-pencil-square')
                 ->color('gray')
                 ->visible(fn (): bool => ! $this->editing && self::canEdit())
-                ->action(fn () => $this->setEditing(true)),
+                ->action(function (): void {
+                    $this->show = 'schedule';
+                    $this->setEditing(true);
+                }),
             $this->approveAction()->hidden(fn (): bool => ! $this->editing),
             $this->discardChangesAction()->hidden(fn (): bool => ! $this->editing),
             Action::make('stopEditing')

@@ -1,6 +1,9 @@
 import { toBlob } from 'html-to-image';
 
-/** A picture's width in pixels. It is the same on a phone and on a computer, however narrow the screen is. */
+/**
+ * A picture's width in pixels, unless the sheets on the page ask for more in data-width. It is the same on a phone and on
+ * a computer, however narrow the screen is.
+ */
 const PICTURE_WIDTH = 900;
 
 /** The space around a picture's sheets and between them. */
@@ -39,17 +42,19 @@ function split(heights, tallest) {
  */
 function layOut() {
     const holder = document.createElement('div');
-    const sheets = [...document.querySelectorAll('#daily-sheet-printable > .sheet')].map((sheet) => sheet.cloneNode(true));
+    const page = document.querySelector('#daily-sheet-printable');
+    const width = Number(page.dataset.width) || PICTURE_WIDTH;
+    const sheets = [...page.querySelectorAll(':scope > .sheet')].map((sheet) => sheet.cloneNode(true));
     const picture = (content) => {
         const element = document.createElement('div');
 
-        element.style.cssText = `box-sizing: border-box; display: grid; gap: ${GAP}px; width: ${PICTURE_WIDTH}px; padding: ${GAP}px; background: #ffffff; color: #000000; font-family: Arial, Tahoma, sans-serif;`;
+        element.style.cssText = `box-sizing: border-box; display: grid; gap: ${GAP}px; width: ${width}px; padding: ${GAP}px; background: #ffffff; color: #000000; font-family: Arial, Tahoma, sans-serif;`;
         element.append(...content);
 
         return element;
     };
 
-    holder.style.cssText = `position: fixed; top: 0; left: -10000px; width: ${PICTURE_WIDTH}px;`;
+    holder.style.cssText = `position: fixed; top: 0; left: -10000px; width: ${width}px;`;
     holder.append(picture(sheets));
     document.body.append(holder);
 

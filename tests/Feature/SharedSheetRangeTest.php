@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Filament\Pages\DailySheetPage;
 use App\Services\DailySheet;
 use App\Services\DailySheetPdf;
+use App\Services\RosterApprover;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -103,7 +104,7 @@ class SharedSheetRangeTest extends TestCase
         $this->assertCount(1, $open('not a date')->instance()->sheets());
     }
 
-    public function test_the_range_downloads_as_one_file_with_a_page_for_each_day(): void
+    public function test_the_range_downloads_as_one_file_with_two_days_on_a_page(): void
     {
         $this->publishedRosters(days: 5);
 
@@ -111,8 +112,39 @@ class SharedSheetRangeTest extends TestCase
             ->callAction('pdf')
             ->assertFileDownloaded('daily-sheet-'.$this->date(1).'_'.$this->date(3).'.pdf');
 
-        $pdf = app(DailySheetPdf::class)->renderBetween($this->start()->addDay(), $this->start()->addDays(3));
-        $this->assertSame(3, preg_match_all('~/Type /Page\b(?!s)~', $pdf));
+        $this->assertSame([1, 2, 2, 3], array_map($this->pagesOf(...), [2, 3, 4, 5]));
+    }
+
+    public function test_two_long_days_are_made_smaller_to_stay_on_one_page(): void
+    {
+        $this->publishLongDays(22);
+
+        $this->assertSame(1, $this->pagesOf(2));
+        $this->assertSame(2, $this->pagesOf(4));
+    }
+
+    public function test_days_too_long_to_share_a_page_have_one_each(): void
+    {
+        $this->publishLongDays(32);
+
+        $this->assertSame(2, $this->pagesOf(2));
+    }
+
+    /** One group with so many people on each shift. */
+    private function publishLongDays(int $people): void
+    {
+        $group = $this->group('أ');
+
+        foreach (range(2, $people) as $number) {
+            $this->member($group, "موظف {$number}");
+        }
+
+        app(RosterApprover::class)->approve($this->generate($group, 3)->latestVersion(), $this->admin, 'اعتماد');
+    }
+
+    private function pagesOf(int $days): int
+    {
+        return preg_match_all('~/Type /Page\b(?!s)~', app(DailySheetPdf::class)->renderBetween($this->start(), $this->start()->addDays($days - 1)));
     }
 
     public function test_the_sheets_of_a_range_follow_the_dates(): void

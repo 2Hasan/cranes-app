@@ -9,6 +9,8 @@ class CallSign extends Model
     /** @var list<string> */
     protected $fillable = [
         'code',
+        'vehicle',
+        'street',
         'sort_order',
         'is_active',
         'is_fixed',

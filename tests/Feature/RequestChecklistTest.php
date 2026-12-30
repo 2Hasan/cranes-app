@@ -115,7 +115,7 @@ class RequestChecklistTest extends TestCase
         $this->assertStringContainsString('التاريخ', $html);
         $this->assertStringContainsString('4/1/2027', $html);
         $this->assertStringContainsString('نوبة نهار', $html);
-        $this->assertStringContainsString('<th class="group">أ</th>', $html);
+        $this->assertMatchesRegularExpression('~<td class="letter"[^>]*>أ</td>~u', $html);
     }
 
     public function test_approving_a_roster_with_warnings_needs_a_written_reason(): void

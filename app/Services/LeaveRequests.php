@@ -210,12 +210,15 @@ class LeaveRequests
             if ($wasApproved) {
                 $this->roster->release($request, $by);
 
-                if ($request->leaveType->has_balance && $request->days > 0) {
+                // Only what was taken: the type may have had no balance when the leave was approved.
+                $deducted = (int) LeaveLedgerEntry::query()->where('idempotency_key', "leave:{$request->getKey()}:deduct")->value('amount');
+
+                if ($deducted !== 0) {
                     $this->ledger->post(
                         employee: $request->employee,
                         type: $request->leaveType,
                         kind: LeaveLedgerEntry::KIND_REVERSAL,
-                        amount: $request->days,
+                        amount: -$deducted,
                         key: "leave:{$request->getKey()}:reverse",
                         reason: 'إلغاء إجازة',
                         by: $by,

@@ -290,6 +290,7 @@ class RosterGenerator
         return WorkGroup::query()
             ->where('is_active', true)
             ->withCount(['assignments as members' => fn ($members) => $members
+                ->whereHas('employee')
                 ->whereDate('starts_on', '<=', $to->toDateString())
                 ->where(fn ($open) => $open->whereNull('ends_on')->orWhereDate('ends_on', '>=', $from->toDateString()))])
             ->orderByDesc('members')
@@ -494,16 +495,14 @@ class RosterGenerator
             // Someone in the group today counts for a period that is already over, too.
             ->whereDate('starts_on', '<=', $to->max(CarbonImmutable::today())->toDateString())
             ->where(fn ($open) => $open->whereNull('ends_on')->orWhereDate('ends_on', '>=', $from->toDateString()))
+            // Someone deleted keeps their placement up to that day, and is on no new roster.
+            ->whereHas('employee', fn ($employees) => $employees->where('status', EmployeeStatus::Active))
             ->with('employee')
             ->get();
 
         $shifts = [];
 
         foreach ($assignments as $assignment) {
-            if ($assignment->employee->status !== EmployeeStatus::Active) {
-                continue;
-            }
-
             $overrides = EmployeePatternOverride::query()
                 ->where('employee_id', $assignment->employee_id)
                 ->with('version.steps.shiftType')

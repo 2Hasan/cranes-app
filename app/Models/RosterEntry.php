@@ -23,6 +23,9 @@ class RosterEntry extends Model
 
     public const STATUS_COVER = 'cover';
 
+    /** The statuses of a day that has a shift, worked or on leave from it. */
+    private const HOLDS_SHIFT = [self::STATUS_SCHEDULED, self::STATUS_COVER, self::STATUS_LEAVE];
+
     /** The first day off after the shifts. */
     public const REST = 'راحة';
 
@@ -43,6 +46,7 @@ class RosterEntry extends Model
         'shift_type_id',
         'call_sign_id',
         'off_label',
+        'own_day_off',
         'status',
         'source',
         'starts_at',
@@ -103,6 +107,29 @@ class RosterEntry extends Model
     {
         return $this->shift_type_id !== null
             && in_array($this->status, [self::STATUS_SCHEDULED, self::STATUS_COVER], true);
+    }
+
+    /**
+     * The name of the person's own day off on this date, whether they have it or were given a shift on it. Null when the
+     * day was a working day for them, also when they were let off it by hand.
+     */
+    public function ownDayOff(): ?string
+    {
+        return $this->status === self::STATUS_OFF && $this->source === self::SOURCE_PATTERN
+            ? $this->off_label ?? self::REST
+            : $this->own_day_off;
+    }
+
+    /** Given a shift on their own day off. A leave taken on that day afterwards does not give the day off back. */
+    public function isOnOwnDayOff(): bool
+    {
+        return $this->own_day_off !== null && $this->shift_type_id !== null && in_array($this->status, self::HOLDS_SHIFT, true);
+    }
+
+    /** @param  Builder<RosterEntry>  $query  The same as {@see isOnOwnDayOff()}. */
+    public function scopeOnOwnDayOff(Builder $query): void
+    {
+        $query->whereNotNull('own_day_off')->whereNotNull('shift_type_id')->whereIn('status', self::HOLDS_SHIFT);
     }
 
     /** The leave laid over the day by {@see Schedule::entries()}, or null. */

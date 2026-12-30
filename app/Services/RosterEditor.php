@@ -65,9 +65,16 @@ class RosterEditor
             $secondWasLeave = $second->status === RosterEntry::STATUS_LEAVE;
             $firstOffLabel = $first->off_label;
             $secondOffLabel = $second->off_label;
+            $ownDaysOff = [$first->ownDayOff(), $second->ownDayOff()];
 
             $this->applyShift($first, $secondShift, $secondOffLabel);
             $this->applyShift($second, $firstShift, $firstOffLabel);
+
+            // Someone who swaps two of their own days takes the day off with them and has lost none.
+            if ($first->employee_id === $second->employee_id) {
+                $first->update(['own_day_off' => $ownDaysOff[1]]);
+                $second->update(['own_day_off' => $ownDaysOff[0]]);
+            }
 
             if ($firstWasLeave || $first->isWorking()) {
                 $this->cancelApprovedLeave($first, $reason);
@@ -109,7 +116,7 @@ class RosterEditor
     /**
      * The shift of an entry as it stands, for restore() to put back.
      *
-     * @return array{id: int, shift_type_id: ?int, call_sign_id: ?int, off_label: ?string, status: string, source: ?string, starts_at: ?string, ends_at: ?string}
+     * @return array{id: int, shift_type_id: ?int, call_sign_id: ?int, off_label: ?string, own_day_off: ?string, status: string, source: ?string, starts_at: ?string, ends_at: ?string}
      */
     public function snapshot(RosterEntry $entry): array
     {
@@ -118,6 +125,7 @@ class RosterEditor
             'shift_type_id' => $entry->shift_type_id,
             'call_sign_id' => $entry->call_sign_id,
             'off_label' => $entry->off_label,
+            'own_day_off' => $entry->own_day_off,
             'status' => $entry->status,
             'source' => $entry->source,
             'starts_at' => $entry->starts_at?->toDateTimeString(),
@@ -128,7 +136,7 @@ class RosterEditor
     /**
      * Puts entries back to their snapshots, under the same rules as any other edit.
      *
-     * @param  list<array{id: int, shift_type_id: ?int, call_sign_id: ?int, off_label: ?string, status: string, source: ?string, starts_at: ?string, ends_at: ?string}>  $snapshots
+     * @param  list<array{id: int, shift_type_id: ?int, call_sign_id: ?int, off_label: ?string, own_day_off: ?string, status: string, source: ?string, starts_at: ?string, ends_at: ?string}>  $snapshots
      */
     public function restore(array $snapshots, ?string $reason = null): void
     {
@@ -245,6 +253,8 @@ class RosterEditor
 
     private function applyShift(RosterEntry $entry, ?ShiftType $shift, ?string $offLabel = null): void
     {
+        $entry->own_day_off = $entry->ownDayOff();
+
         if ($shift === null) {
             $entry->fill([
                 'shift_type_id' => null,

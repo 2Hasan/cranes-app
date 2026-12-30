@@ -27,6 +27,7 @@ class Employee extends Model
         'full_name',
         'job_title',
         'phone',
+        'system_username',
         'department_id',
         'section_id',
         'work_type',

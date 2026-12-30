@@ -2,14 +2,17 @@
 
 namespace Tests\Feature;
 
+use App\Filament\Pages\DailySheetPage;
 use App\Models\CallSign;
 use App\Models\Employee;
 use App\Models\Roster;
 use App\Models\RosterEntry;
+use App\Services\CoverService;
 use App\Services\DailySheet;
 use App\Services\RosterEditor;
 use App\Services\RosterGenerator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Livewire\Livewire;
 use Tests\BuildsRosters;
 use Tests\TestCase;
 
@@ -77,6 +80,40 @@ class DailySheetTest extends TestCase
         $this->assertSame('5/1/2027', $sheet['date_label']);
         $this->assertSame(['نهار' => 'أ', 'أول ليل' => 'هـ', 'آخر ليل' => 'د'], array_column($sheet['shifts'], 'groups', 'name'));
         $this->assertSame(['راحة' => ['موظف ج'], 'إجازة شفت' => ['موظف ب']], $this->off($sheet));
+    }
+
+    public function test_the_letter_of_the_group_is_beside_each_name_and_not_over_the_shift(): void
+    {
+        $this->publishedRosters();
+
+        $html = view('reports.daily-sheet-body', ['sheet' => $this->sheet()])->render();
+        $board = Livewire::actingAs($this->admin)->test(DailySheetPage::class)->set('dayDate', $this->date())->callAction('edit')->html();
+        $board = preg_replace('~<!--.*?-->~s', '', $board);
+
+        foreach (['أ' => 'نهار', 'هـ' => 'أول ليل', 'د' => 'آخر ليل'] as $letter => $shift) {
+            $this->assertMatchesRegularExpression('~<th class="name" colspan="3"[^>]*>نوبة '.$shift.'</th>~u', $html);
+            $this->assertMatchesRegularExpression('~>موظف '.$letter.'\s*</td>\s*<td class="letter"[^>]*>'.$letter.'</td>~u', $html);
+            $this->assertMatchesRegularExpression('~ui-person-name">موظف '.$letter.'</span>\s*<span class="ui-person-group"[^>]*>'.$letter.'</span>~u', $board);
+        }
+
+        $this->assertDoesNotMatchRegularExpression('~<div class="ui-column-head">(?:(?!</div>).)*ui-column-group~su', $board);
+        $this->assertDoesNotMatchRegularExpression('~ui-person-name">موظف ج</span>\s*<span class="ui-person-group"~u', $board, 'The box of a group off has its letter already.');
+    }
+
+    public function test_someone_on_leave_or_covering_has_the_letter_of_their_own_group(): void
+    {
+        $this->publishedRosters();
+        $group = $this->group('و');
+        $this->approveLeave($this->employee('موظف و'), 'annual', 0, 0);
+        $covers = app(CoverService::class);
+        $covers->approve($covers->request($this->employee('موظف ج'), $this->employee('موظف أ')->groupOn($this->start()), $this->shift('day'), $this->start(), 'نقص', $this->admin), $this->admin);
+
+        $sheet = $this->sheet();
+        $letters = collect($sheet['shifts'])->flatMap(fn (array $shift): array => [...$shift['people'], ...$shift['away']])->pluck('group', 'name');
+
+        $this->assertSame('و', $letters['موظف و']);
+        $this->assertSame('ج', $letters['موظف ج']);
+        $this->assertSame('أ', $this->shiftOf($sheet, 'day')['groups'], $group->name);
     }
 
     public function test_each_group_off_has_a_box_of_its_own(): void
