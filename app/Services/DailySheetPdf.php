@@ -9,44 +9,54 @@ use Mpdf\Output\Destination;
 
 class DailySheetPdf
 {
-    private const DAYS_ON_PAGE = 2;
+    /** How many days go on each page. One is for days too long to share a page. */
+    private const DAYS_ON_PAGE = [2, 1];
 
-    /** How large the sheets are made, the first that keeps two days on every page. */
-    private const SIZES = [1, 0.9, 0.8, 0.7, 0.6];
+    /** How large the sheets are made, the first that keeps the days of every page on it. */
+    private const SIZES = [1, 0.9, 0.85, 0.8, 0.7, 0.6];
+
+    /** The most shifts that fit beside each other at the full size with each name on one line, and a little over. */
+    private const SHIFTS_ACROSS = 3.55;
 
     public function __construct(private DailySheet $sheet) {}
 
     /**
-     * Renders one day's sheet as an Arabic PDF, sized for sharing. With $withOff it also lists those with no shift.
+     * Renders one day's sheet as an Arabic PDF, as {@see renderBetween()} does. With $withOff it also lists those with no
+     * shift.
      */
     public function render(CarbonImmutable $day, bool $withOff = false): string
     {
-        return $this->write('reports.daily-sheet', ['sheet' => $this->sheet->build($day), 'withOff' => $withOff])->Output('', Destination::STRING_RETURN);
+        return $this->renderBetween($day, $day, $withOff);
     }
 
     /**
-     * Renders the days from one day to another as one Arabic PDF, two days to a page. The sheets are made smaller when
-     * two of them do not fit, and have a page each when that would leave them too small to read.
+     * Renders the days from one day to another as one Arabic PDF, two days to a wide page. The sheets are made smaller
+     * for the names when there is an extra shift, and when a page does not hold its days. They have a page each when two
+     * would be too small to read.
      */
     public function renderBetween(CarbonImmutable $from, CarbonImmutable $to, bool $withOff = false): string
     {
         $sheets = $this->sheet->between($from, $to);
-        $pages = array_chunk($sheets, self::DAYS_ON_PAGE);
+        $shifts = max(1, ...array_map(fn (array $sheet): int => count($sheet['shifts']), $sheets));
+        $sizes = array_filter(self::SIZES, fn (float $size): bool => $size * $shifts <= self::SHIFTS_ACROSS) ?: [min(self::SIZES)];
 
-        foreach (self::SIZES as $size) {
-            $pdf = $this->write('reports.daily-sheet-days', ['pages' => $pages, 'size' => $size, 'withOff' => $withOff]);
+        foreach (self::DAYS_ON_PAGE as $days) {
+            $pages = array_chunk($sheets, $days);
 
-            if ($pdf->page <= count($pages)) {
-                return $pdf->Output('', Destination::STRING_RETURN);
+            foreach ($sizes as $size) {
+                $pdf = $this->write(['pages' => $pages, 'size' => $size, 'withOff' => $withOff]);
+
+                if ($pdf->page <= count($pages)) {
+                    break 2;
+                }
             }
         }
 
-        return $this->write('reports.daily-sheet-days', ['pages' => array_chunk($sheets, 1), 'size' => 1, 'withOff' => $withOff])
-            ->Output('', Destination::STRING_RETURN);
+        return $pdf->Output('', Destination::STRING_RETURN);
     }
 
     /** @param  array<string, mixed>  $data */
-    private function write(string $view, array $data): Mpdf
+    private function write(array $data): Mpdf
     {
         $tempDirectory = storage_path('app/mpdf');
 
@@ -58,7 +68,11 @@ class DailySheetPdf
 
         $mpdf = new Mpdf([
             'mode' => 'utf-8',
-            'format' => 'A4',
+            'format' => 'A4-L',
+            'margin_left' => 10,
+            'margin_right' => 10,
+            'margin_top' => 10,
+            'margin_bottom' => 10,
             'directionality' => 'rtl',
             'default_font' => 'dejavusans',
             'autoScriptToLang' => true,
@@ -66,7 +80,7 @@ class DailySheetPdf
             'tempDir' => $tempDirectory,
         ]);
 
-        $mpdf->WriteHTML(View::make($view, $data)->render());
+        $mpdf->WriteHTML(View::make('reports.daily-sheet-days', $data)->render());
 
         return $mpdf;
     }

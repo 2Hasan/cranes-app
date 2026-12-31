@@ -166,6 +166,7 @@ class RosterVersioner
                     'call_sign_id' => $entry->call_sign_id,
                     'off_label' => $entry->off_label,
                     'own_day_off' => $entry->own_day_off,
+                    'earns_day_off' => $entry->earns_day_off,
                     'status' => $entry->status,
                     'source' => $entry->source,
                     'starts_at' => $entry->starts_at?->toDateTimeString(),

@@ -63,6 +63,7 @@ class EmployeeService
                 );
             } else {
                 $this->freeAccount($data, $employee);
+                $this->freeNumber($data, $employee);
                 $before = $employee->only(self::AUDITED_FIELDS);
                 $employee->update($data);
 
@@ -140,6 +141,22 @@ class EmployeeService
 
         if ($holder !== null && ! $holder->is($for)) {
             $this->save(['user_id' => null], $holder, reason: 'رُبط الحساب بموظف آخر');
+        }
+    }
+
+    /**
+     * A deleted employee keeps their number until someone else is changed to it. Theirs then says that it was deleted.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function freeNumber(array $data, Employee $for): void
+    {
+        $holder = $this->deletedWithNumber($data['employee_number'] ?? null);
+
+        if ($holder !== null && ! $holder->is($for)) {
+            $number = mb_substr($holder->employee_number, 0, 20)." محذوف {$holder->getKey()}";
+
+            $this->save(['employee_number' => $number], $holder, reason: 'رقمه أُعطي لموظف آخر');
         }
     }
 

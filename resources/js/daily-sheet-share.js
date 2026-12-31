@@ -1,30 +1,30 @@
 import { toBlob } from 'html-to-image';
 
 /**
- * A picture's width in pixels, unless the sheets on the page ask for more in data-width. It is the same on a phone and on
- * a computer, however narrow the screen is.
+ * A picture's width in pixels, unless the sheets on the page ask for more in data-width or a name needs more to stay on
+ * one line. It is the same on a phone and on a computer, however narrow the screen is.
  */
 const PICTURE_WIDTH = 900;
+
+/** The widest a picture is made for its names. A name that needs more goes on a second line. */
+const WIDEST_FOR_NAMES = 1500;
 
 /** The space around a picture's sheets and between them. */
 const GAP = 20;
 
-/**
- * The tallest a picture is made. WhatsApp shrinks every picture until its longer side is about 1600 pixels, so a week in
- * one tall picture ends up too narrow to read. This one keeps more than 1100 across.
- */
-const PICTURE_HEIGHT = 1260;
+/** The days in each picture, as on each page of the PDF. */
+const DAYS_IN_PICTURE = 2;
 
 /** The most files a browser shares at once. */
 const MOST_PICTURES = 10;
 
-/** Which sheets go in each picture, in order: as many whole days as fit in a height, and one at least. */
-function split(heights, tallest) {
+/** Which sheets go in each picture, in order: so many whole days if they fit in a height, and one at least. */
+function split(heights, mostDays, tallest) {
     const pictures = [];
     let used = Infinity;
 
     heights.forEach((height, index) => {
-        if (used + GAP + height > tallest) {
+        if (used + GAP + height > tallest || pictures.at(-1).length === mostDays) {
             pictures.push([]);
             used = GAP;
         }
@@ -36,14 +36,39 @@ function split(heights, tallest) {
     return pictures;
 }
 
+/** The width that keeps every name of these sheets on one line. The sheets are in a holder on the page. */
+function widthForNames(holder, sheets) {
+    holder.style.whiteSpace = 'nowrap';
+
+    const widths = sheets.flatMap((sheet) => [...sheet.querySelectorAll('td.name')]
+        .filter((cell) => cell.textContent.trim() !== '')
+        .map((cell) => {
+            const name = document.createRange();
+            const { paddingLeft, paddingRight } = getComputedStyle(cell);
+
+            name.selectNodeContents(cell.firstChild);
+
+            const needed = name.getBoundingClientRect().width + parseFloat(paddingLeft) + parseFloat(paddingRight) + 2;
+
+            return Math.ceil((needed * sheet.offsetWidth) / cell.offsetWidth) + 2 * GAP;
+        }));
+
+    holder.style.whiteSpace = '';
+
+    return Math.min(WIDEST_FOR_NAMES, Math.max(0, ...widths));
+}
+
 /**
  * Copies of the sheets laid out at the picture's width, outside the screen, an element for each picture. Those on the
  * page are made smaller to fit a phone, and a picture of them would be too small to read.
+ *
+ * WhatsApp shrinks every picture until its longer side is about 1600 pixels. A picture is no taller than it is wide, so
+ * all of them are shrunk alike and the writing is as large in one as in the next.
  */
 function layOut() {
     const holder = document.createElement('div');
     const page = document.querySelector('#daily-sheet-printable');
-    const width = Number(page.dataset.width) || PICTURE_WIDTH;
+    let width = Number(page.dataset.width) || PICTURE_WIDTH;
     const sheets = [...page.querySelectorAll(':scope > .sheet')].map((sheet) => sheet.cloneNode(true));
     const picture = (content) => {
         const element = document.createElement('div');
@@ -54,17 +79,22 @@ function layOut() {
         return element;
     };
 
-    holder.style.cssText = `position: fixed; top: 0; left: -10000px; width: ${width}px;`;
+    holder.style.cssText = 'position: fixed; top: 0; left: -10000px;';
     holder.append(picture(sheets));
     document.body.append(holder);
 
+    width = Math.max(width, widthForNames(holder, sheets));
+    holder.replaceChildren(picture(sheets));
+
     const heights = sheets.map((sheet) => sheet.offsetHeight);
-    let tallest = PICTURE_HEIGHT;
-    let days = split(heights, tallest);
+    let mostDays = DAYS_IN_PICTURE;
+    let tallest = width;
+    let days = split(heights, mostDays, tallest);
 
     while (days.length > MOST_PICTURES) {
-        tallest *= 1.1;
-        days = split(heights, tallest);
+        mostDays += 1;
+        tallest *= 1.25;
+        days = split(heights, mostDays, tallest);
     }
 
     const pictures = days.map((indexes) => picture(indexes.map((index) => sheets[index])));

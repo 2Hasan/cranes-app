@@ -17,7 +17,7 @@ class RosterGrid
      * Each group also gets one line saying what it does on each day.
      *
      * @param  array<string, list<int>>  $versionIds  The versions on show, by date.
-     * @return array{dates: list<string>, groups: list<array{name: string, letter: string, summary: list<array{label: string, short: string, kind: string}|null>, rows: list<array{employee_id: int, name: string, number: string, cells: list<array{entry_id: int, date: string, label: string, short: string, kind: string, cover: bool}|null>}>}>}
+     * @return array{dates: list<string>, groups: list<array{name: string, letter: string, summary: list<array{label: string, short: string, kind: string}|null>, rows: list<array{employee_id: int, name: string, number: string, cells: list<array{entry_id: int, date: string, label: string, short: string, kind: string, cover: bool, cut: ?string}|null>}>}>}
      */
     public function build(array $versionIds): array
     {
@@ -62,6 +62,7 @@ class RosterGrid
                 'date' => $date,
                 ...$this->state($byDate[$date]),
                 'cover' => $byDate[$date]->status === RosterEntry::STATUS_COVER,
+                'cut' => $byDate[$date]->cutLabel(),
             ] : null, $dates),
         ];
     }

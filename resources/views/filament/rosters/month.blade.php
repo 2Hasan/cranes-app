@@ -1,11 +1,15 @@
 {{-- Every day of the period, a line for each person under their group, in short codes with a colour for each state.
      Needs: $grid (as RosterGrid gives it), $canEdit and $picked. --}}
-@php($legend = collect($grid['groups'])->pluck('rows')->flatten(1)->pluck('cells')->flatten(1)->filter()->unique('short')->sortBy('kind')->values())
+@php($cells = collect($grid['groups'])->pluck('rows')->flatten(1)->pluck('cells')->flatten(1)->filter())
+@php($legend = $cells->unique('short')->sortBy('kind')->values())
 
 <div class="ui-legend">
     @foreach ($legend as $state)
         <span><i class="ui-code kind-{{ $state['kind'] }}">{{ $state['short'] }}</i> {{ $state['label'] }}</span>
     @endforeach
+    @if ($cells->contains(fn (array $cell): bool => $cell['cut'] !== null))
+        <span><i class="ui-code is-cut" aria-hidden="true"></i> مقطوعة الراحة أو الإجازة</span>
+    @endif
 </div>
 
 <div class="ui-month" x-data
@@ -41,10 +45,11 @@
                         @foreach ($row['cells'] as $cell)
                             <td>
                                 @if ($cell !== null)
-                                    <button type="button" data-entry="{{ $cell['entry_id'] }}" data-date="{{ $cell['date'] }}" title="{{ $cell['label'] }}"
-                                        aria-label="{{ $row['name'] }}، {{ \Carbon\CarbonImmutable::parse($cell['date'])->format('j/n') }}، {{ $cell['label'] }}"
+                                    @php($label = $cell['label'].($cell['cut'] === null ? '' : '، '.$cell['cut']))
+                                    <button type="button" data-entry="{{ $cell['entry_id'] }}" data-date="{{ $cell['date'] }}" title="{{ $label }}"
+                                        aria-label="{{ $row['name'] }}، {{ \Carbon\CarbonImmutable::parse($cell['date'])->format('j/n') }}، {{ $label }}"
                                         @if ($picked !== null && $picked['id'] === $cell['entry_id']) aria-pressed="true" @endif
-                                        @class(['ui-code', 'kind-'.$cell['kind'], 'is-cover' => $cell['cover']])>{{ $cell['short'] }}</button>
+                                        @class(['ui-code', 'kind-'.$cell['kind'], 'is-cover' => $cell['cover'], 'is-cut' => $cell['cut'] !== null])>{{ $cell['short'] }}</button>
                                 @endif
                             </td>
                         @endforeach

@@ -35,7 +35,7 @@ class CompensatoryDays
      */
     public function due(Collection $entries): Collection
     {
-        $worked = $entries->filter(fn (RosterEntry $entry): bool => $entry->isOnOwnDayOff());
+        $worked = $entries->filter(fn (RosterEntry $entry): bool => $entry->earnsDayOff());
         $credited = $this->credited($worked->pluck('employee_id')->all());
 
         return $worked
@@ -53,7 +53,7 @@ class CompensatoryDays
     {
         return $this->due(RosterEntry::query()
             ->whereIn('roster_version_id', collect($versions)->map(fn (RosterVersion $version): int => $version->getKey()))
-            ->onOwnDayOff()
+            ->earningDayOff()
             ->with('employee')
             ->orderBy('work_date')
             ->orderBy('id')
@@ -61,8 +61,8 @@ class CompensatoryDays
     }
 
     /**
-     * Leaves people out before an approval, such as two who swapped their days by agreement. They get nothing for the
-     * day later either, unless the day off is given back and cut again.
+     * Leaves people out before an approval, such as two who swapped their days by agreement. The schedules still say that
+     * their day off was cut. They get nothing for the day later either, unless it is given back and cut again.
      *
      * @param  Collection<int, RosterEntry>  $entries
      */
@@ -76,7 +76,7 @@ class CompensatoryDays
                 reason: $reason,
             );
 
-            $entry->update(['own_day_off' => null]);
+            $entry->update(['earns_day_off' => false]);
         }
     }
 
@@ -87,14 +87,14 @@ class CompensatoryDays
     }
 
     /**
-     * The days off worked in a version, from a day on.
+     * The days off worked in a version that add a day, from a day on.
      *
      * @return array<string, string> The name of each day off by its person and date.
      */
     public function workedIn(RosterVersion $version, ?CarbonImmutable $from = null): array
     {
         return $version->entries()
-            ->onOwnDayOff()
+            ->earningDayOff()
             ->when($from !== null, fn ($entries) => $entries->whereDate('work_date', '>=', $from->toDateString()))
             ->get()
             ->mapWithKeys(fn (RosterEntry $entry): array => [$this->dayOf($entry) => $entry->own_day_off])
@@ -122,7 +122,7 @@ class CompensatoryDays
             ->whereIn('roster_version_id', RosterVersion::publishedIds())
             ->whereIn('employee_id', $employees->keys())
             ->whereIn('work_date', array_unique(array_column($split, 1)))
-            ->onOwnDayOff()
+            ->earningDayOff()
             ->get()
             ->mapWithKeys(fn (RosterEntry $entry): array => [$this->dayOf($entry) => true]);
 

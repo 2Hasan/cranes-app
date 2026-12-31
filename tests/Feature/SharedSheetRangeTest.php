@@ -115,9 +115,19 @@ class SharedSheetRangeTest extends TestCase
         $this->assertSame([1, 2, 2, 3], array_map($this->pagesOf(...), [2, 3, 4, 5]));
     }
 
+    public function test_the_pages_are_wide_so_the_names_stay_on_one_line(): void
+    {
+        $this->publishedRosters(days: 2);
+        $pdf = app(DailySheetPdf::class);
+
+        foreach ([$pdf->render($this->start()), $pdf->renderBetween($this->start(), $this->start()->addDay())] as $file) {
+            $this->assertMatchesRegularExpression('~/MediaBox \[0 0 841\.\d+ 595\.\d+\]~', $file);
+        }
+    }
+
     public function test_two_long_days_are_made_smaller_to_stay_on_one_page(): void
     {
-        $this->publishLongDays(22);
+        $this->publishLongDays(14);
 
         $this->assertSame(1, $this->pagesOf(2));
         $this->assertSame(2, $this->pagesOf(4));

@@ -10,7 +10,8 @@
     .sheet-table td.letter { padding: 2px; font-weight: bold; }
     .sheet-table td.reason { font-size: {{ 12 * $size }}px; padding: 2px; }
     .sheet-table .label, .sheet-table .value { font-weight: bold; }
-    .sheet-table .tag { font-size: {{ 11 * $size }}px; color: #555555; }
+    .sheet-table .tag { color: #333333; }
     .sheet-table td.noted { background: #fff27a; font-weight: bold; }
+    .sheet-table td.cut { background: #a9d8ff; font-weight: bold; line-height: 1.5; }
     .sheet-off { margin-top: 12px; }
 </style>

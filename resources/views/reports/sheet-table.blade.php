@@ -1,8 +1,10 @@
 {{-- The day's sheet as it is printed: the day and date, then for each shift a column of names, one of their groups'
      letters and one of call signs, and those on leave under a blank line with the type of leave. Needs: $sheet (a day of
      DailySheet). Only inline sizes here: the PDF, the picture and the page all use it. The widths are given twice, since
-     browsers read them from the columns and the PDF maker from the cells. --}}
-@php($widths = array_map(fn (float $share): string => round($share / max(1, count($sheet['shifts'])), 3).'%', ['name' => 56, 'letter' => 12, 'code' => 32]))
+     browsers read them from the columns and the PDF maker from the cells. With an extra shift the names take some of the
+     room of the call signs. --}}
+@php($shares = count($sheet['shifts']) > 3 ? ['name' => 70, 'letter' => 10.5, 'code' => 19.5] : ['name' => 56, 'letter' => 12, 'code' => 32])
+@php($widths = array_map(fn (float $share): string => round($share / max(1, count($sheet['shifts'])), 3).'%', $shares))
 
 <table class="sheet-table sheet-head">
     <tr>

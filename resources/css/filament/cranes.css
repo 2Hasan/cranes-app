@@ -17,6 +17,8 @@
     --ui-text: #14212d;
     --ui-muted: #566573;
     --ui-pick: #fff4cc;
+    --ui-cut: #c4e4ff;
+    --ui-cut-ink: #0b3354;
 }
 
 .dark {
@@ -30,6 +32,8 @@
     --ui-text: #e8eef3;
     --ui-muted: #9fb0bf;
     --ui-pick: #4a3a08;
+    --ui-cut: #14466e;
+    --ui-cut-ink: #dcefff;
 }
 
 /* Each state of a day. The three shifts get darker as the day goes into the night. */
@@ -477,6 +481,11 @@
             box-shadow: inset 0 0 0 2px var(--kind-solid);
         }
 
+        &.is-cut {
+            background: var(--ui-cut);
+            color: var(--ui-cut-ink);
+        }
+
         &[aria-pressed='true'] {
             outline: 3px solid var(--crane);
         }
@@ -879,6 +888,26 @@
     .dark .ui-person-note {
         background: #5c4a0c;
         color: #fff0b8;
+    }
+
+    /* Someone working on their own day off, in the colour of the printed sheet. */
+    .ui-person.is-cut {
+        background: var(--ui-cut);
+        color: var(--ui-cut-ink);
+
+        & .ui-person-name small {
+            color: inherit;
+        }
+
+        & .ui-person-code {
+            color: inherit;
+        }
+    }
+
+    .ui-person-cut {
+        flex-basis: 100%;
+        font-size: 0.875rem;
+        font-weight: 600;
     }
 
     .ui-person.is-away {
@@ -1693,18 +1722,19 @@
         font-size: 0.6875rem;
     }
 
-    .ui-paper .sheet-table td.letter {
+    .ui-paper .sheet-table td.letter,
+    .ui-paper .sheet-table td.code:not(.reason) {
         padding-inline: 0;
         white-space: nowrap;
     }
 
     /* The three main shifts fit a phone. With an extra one the names would break, so the sheet is moved sideways. */
     .ui-paper .sheet:has(th.name:nth-child(4)) {
-        min-width: 30rem;
+        min-width: 42rem;
     }
 
     .ui-paper .sheet:has(th.name:nth-child(5)) {
-        min-width: 37rem;
+        min-width: 52rem;
     }
 }
 

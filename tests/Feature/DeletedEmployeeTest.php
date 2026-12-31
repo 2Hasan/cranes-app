@@ -198,16 +198,49 @@ class DeletedEmployeeTest extends TestCase
         $this->assertTrue(AuditLog::query()->where('action', 'employee.create')->exists());
     }
 
-    public function test_another_employee_cannot_take_the_number_and_is_told_whose_it_is(): void
+    public function test_an_employee_can_be_changed_to_the_number_of_a_deleted_one(): void
+    {
+        $deleted = $this->deleted();
+        $employee = $this->employee('موظف أ');
+
+        Livewire::actingAs($this->admin)
+            ->test(ManageEmployees::class)
+            ->mountTableAction('edit', $employee)
+            ->setTableActionData(['employee_number' => '90002'])
+            ->assertMountedActionModalSee('هذا رقم موظف محذوف: سالم ناصر. عند الحفظ ينتقل الرقم إلى هذا الموظف')
+            ->callMountedTableAction()
+            ->assertHasNoTableActionErrors();
+
+        $this->assertSame('90002', $employee->fresh()->employee_number);
+        $this->assertTrue($deleted->fresh()->trashed());
+        $this->assertSame("90002 محذوف {$deleted->getKey()}", $deleted->fresh()->employee_number);
+        $this->assertSame(
+            ['رقمه أُعطي لموظف آخر'],
+            AuditLog::query()->where('action', 'employee.update')->where('subject_id', $deleted->getKey())->pluck('reason')->all(),
+        );
+    }
+
+    public function test_a_number_can_change_hands_again_after_its_new_owner_is_deleted(): void
     {
         $this->deleted();
+        $service = app(EmployeeService::class);
+        $second = $service->save(['employee_number' => '90002'], $this->employee('موظف أ'));
+        $service->delete($second, 'انتهاء العمل');
 
-        $page = Livewire::actingAs($this->admin)
+        $service->save(['employee_number' => '90002'], $this->employee('موظف ب'));
+
+        $this->assertSame('90002', $this->employee('موظف ب')->employee_number);
+        $this->assertCount(2, Employee::onlyTrashed()->where('employee_number', 'like', '90002 محذوف %')->get());
+    }
+
+    public function test_the_number_of_someone_still_there_cannot_be_taken_by_a_change(): void
+    {
+        $this->employee('موظف ب')->update(['employee_number' => '90003']);
+
+        Livewire::actingAs($this->admin)
             ->test(ManageEmployees::class)
-            ->callTableAction('edit', $this->employee('موظف أ'), ['employee_number' => '90002']);
-
-        $this->assertStringStartsWith('هذا رقم موظف محذوف: سالم ناصر.', $page->errors()->first());
-        $this->assertNotSame('90002', $this->employee('موظف أ')->employee_number);
+            ->callTableAction('edit', $this->employee('موظف أ'), ['employee_number' => '90003'])
+            ->assertHasTableActionErrors(['employee_number']);
     }
 
     public function test_the_fixed_day_page_brings_back_a_deleted_employee_too(): void

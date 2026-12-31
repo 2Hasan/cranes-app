@@ -97,7 +97,7 @@ class EmployeeForm
 
     /**
      * The employee number, for both kinds of staff. A deleted employee keeps theirs: adding it again brings them back,
-     * so the window says whose it is, and nobody else can be changed to it.
+     * and changing someone to it takes it from them. The window says whose it is, and which of the two will happen.
      */
     public static function numberInput(): TextInput
     {
@@ -114,19 +114,12 @@ class EmployeeForm
                 ignoreRecord: true,
                 modifyRuleUsing: fn (Unique $rule): Unique => $rule->withoutTrashed(),
             )
-            ->rule(fn (?Employee $record): Closure => function (string $attribute, mixed $value, Closure $fail) use ($record, $deleted): void {
-                $holder = $record === null ? null : $deleted((string) $value);
-
-                if ($holder !== null) {
-                    $fail("هذا رقم موظف محذوف: {$holder->full_name}. لإعادته أضفه من جديد بهذا الرقم.");
-                }
-            })
             ->helperText(function (?string $state, ?Employee $record) use ($deleted): ?string {
-                $holder = $record === null ? $deleted($state) : null;
+                $holder = $deleted($state);
 
-                return $holder === null
-                    ? null
-                    : "هذا رقم موظف محذوف: {$holder->full_name}. عند الحفظ يعود بسجله السابق (الإجازات والنقاط)، وما تتركه فارغاً يبقى كما كان.";
+                return $holder === null ? null : "هذا رقم موظف محذوف: {$holder->full_name}. ".($record === null
+                    ? 'عند الحفظ يعود بسجله السابق (الإجازات والنقاط)، وما تتركه فارغاً يبقى كما كان.'
+                    : 'عند الحفظ ينتقل الرقم إلى هذا الموظف، ولا تنتقل معه إجازات المحذوف ونقاطه.');
             });
     }
 

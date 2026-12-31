@@ -238,6 +238,7 @@ class CoverService
                     'call_sign_id' => null,
                     'off_label' => $dayOff,
                     'own_day_off' => null,
+                    'earns_day_off' => true,
                     'status' => RosterEntry::STATUS_OFF,
                     'source' => RosterEntry::SOURCE_PATTERN,
                     'starts_at' => null,

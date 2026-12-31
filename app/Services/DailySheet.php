@@ -48,15 +48,15 @@ class DailySheet
 
     /**
      * A sheet for each date, from the versions on show on it. A cell's code is the call sign, or for someone away the
-     * type of leave, and its note is the task written for them that day.
+     * type of leave, its cut is what is written of a day off they gave up, and its note is their task that day.
      *
      * @param  array<string, list<int>>  $versionIds  The versions on show, by date.
      * @param  bool  $withEmptyExtras  Whether an extra shift has its column on a day nobody is on it.
      * @return list<array{
      *     date: string, weekday: string, date_label: string, has_roster: bool,
-     *     shifts: list<array{id: int, code: string, name: string, hours: string, groups: string, people: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string}>, away: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string}>}>,
-     *     lines: list<list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string}|null>>,
-     *     off: list<array{label: string, groups: string, people: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string}>}>
+     *     shifts: list<array{id: int, code: string, name: string, hours: string, groups: string, people: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, cut: ?string, note: ?string}>, away: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, cut: ?string, note: ?string}>}>,
+     *     lines: list<list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, cut: ?string, note: ?string}|null>>,
+     *     off: list<array{label: string, groups: string, people: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, cut: ?string, note: ?string}>}>
      * }>
      */
     public function days(array $versionIds, bool $withEmptyExtras = true): array
@@ -213,7 +213,7 @@ class DailySheet
         return $counts->filter(fn (int $count): bool => $count * 2 >= $counts->max())->keys()->sort()->implode('، ');
     }
 
-    /** @return array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string} */
+    /** @return array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, cut: ?string, note: ?string} */
     private function cell(RosterEntry $entry, CarbonImmutable $day, ?string $note): array
     {
         return [
@@ -231,11 +231,12 @@ class DailySheet
                 : $entry->version->roster->group->letter(),
             'kind' => $entry->stateKey(),
             'cover' => $entry->status === RosterEntry::STATUS_COVER,
+            'cut' => $entry->cutLabel(),
             'note' => $note,
         ];
     }
 
-    /** @return array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, note: ?string} */
+    /** @return array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, cut: ?string, note: ?string} */
     private function leaveCell(LeaveRequest $leave, CarbonImmutable $day, ?string $note): array
     {
         return [
@@ -246,6 +247,7 @@ class DailySheet
             'group' => $leave->employee->groupOn($day)?->letter() ?? '',
             'kind' => RosterEntry::STATUS_LEAVE,
             'cover' => false,
+            'cut' => null,
             'note' => $note,
         ];
     }

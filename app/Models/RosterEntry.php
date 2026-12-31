@@ -47,16 +47,21 @@ class RosterEntry extends Model
         'call_sign_id',
         'off_label',
         'own_day_off',
+        'earns_day_off',
         'status',
         'source',
         'starts_at',
         'ends_at',
     ];
 
+    /** @var array<string, mixed> */
+    protected $attributes = ['earns_day_off' => true];
+
     /** @return array<string, string> */
     protected function casts(): array
     {
         return [
+            'earns_day_off' => 'boolean',
             'work_date' => 'date',
             'starts_at' => 'datetime',
             'ends_at' => 'datetime',
@@ -126,10 +131,26 @@ class RosterEntry extends Model
         return $this->own_day_off !== null && $this->shift_type_id !== null && in_array($this->status, self::HOLDS_SHIFT, true);
     }
 
-    /** @param  Builder<RosterEntry>  $query  The same as {@see isOnOwnDayOff()}. */
-    public function scopeOnOwnDayOff(Builder $query): void
+    /** Given a shift on their own day off that adds a compensatory day, which an approval can leave someone out of. */
+    public function earnsDayOff(): bool
     {
-        $query->whereNotNull('own_day_off')->whereNotNull('shift_type_id')->whereIn('status', self::HOLDS_SHIFT);
+        return $this->earns_day_off && $this->isOnOwnDayOff();
+    }
+
+    /** @param  Builder<RosterEntry>  $query  The same as {@see earnsDayOff()}. */
+    public function scopeEarningDayOff(Builder $query): void
+    {
+        $query->where('earns_day_off', true)->whereNotNull('own_day_off')->whereNotNull('shift_type_id')->whereIn('status', self::HOLDS_SHIFT);
+    }
+
+    /** What the schedules write under the name of someone working on their own day off, or null for anyone else. */
+    public function cutLabel(): ?string
+    {
+        return match (true) {
+            ! $this->isOnShift() || ! $this->isOnOwnDayOff() => null,
+            $this->own_day_off === self::REST => 'مقطوعة الراحة',
+            default => 'مقطوعة الإجازة',
+        };
     }
 
     /** The leave laid over the day by {@see Schedule::entries()}, or null. */
