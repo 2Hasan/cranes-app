@@ -12,6 +12,9 @@
     <header class="ui-board-day">
         <b>{{ $sheet['weekday'] }}</b>
         <span>{{ $sheet['date_label'] }}</span>
+        @if ($sheet['has_roster'] && $this->canGiveOwedLeave())
+            <button type="button" wire:click="mountAction('leavePriority', { date: '{{ $sheet['date'] }}' })">مستحقو الإجازة</button>
+        @endif
     </header>
 
     @if (! $sheet['has_roster'])

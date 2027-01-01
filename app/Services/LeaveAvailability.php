@@ -21,9 +21,10 @@ class LeaveAvailability
     ) {}
 
     /**
+     * @param  list<int>  $alongside  Those who go on leave with them, not approved yet either.
      * @return list<array{type: string, date: string, message: string}>
      */
-    public function warnings(LeaveRequest $request): array
+    public function warnings(LeaveRequest $request, array $alongside = []): array
     {
         $employee = $request->employee;
         $group = $employee->groupOn(CarbonImmutable::instance($request->starts_on));
@@ -53,6 +54,10 @@ class LeaveAvailability
                 ->whereDate('starts_on', '<=', $date)
                 ->whereDate('ends_on', '>=', $date)
                 ->where('id', '!=', $request->getKey())
+                ->pluck('employee_id')
+                ->merge($memberIds->intersect($alongside))
+                ->unique()
+                ->diff([$employee->getKey()])
                 ->count();
 
             if ($onLeave + 1 > $limit) {
@@ -65,7 +70,7 @@ class LeaveAvailability
 
             // Its minimum is for the shift the group works that day.
             $minimum = $minimums->get($this->patterns->plannedStepOn($day, $patterns, collect())?->shift_type_id);
-            $scheduled = $minimum === null ? 0 : $this->scheduledCount($group->getKey(), $date, $minimum->shift_type_id, $employee->getKey());
+            $scheduled = $minimum === null ? 0 : $this->scheduledCount($group->getKey(), $date, $minimum->shift_type_id, [$employee->getKey(), ...$alongside]);
 
             if ($minimum !== null && $scheduled < $minimum->minimum) {
                 $warnings[] = [
@@ -79,15 +84,19 @@ class LeaveAvailability
         return $warnings;
     }
 
-    /** Scheduled working entries for one shift on one day, on the group's roster at its newest version, without this employee. */
-    private function scheduledCount(int $groupId, string $date, int $shiftTypeId, int $excludeEmployeeId): int
+    /**
+     * Scheduled working entries for one shift on one day, on the group's roster at its newest version, without those going on leave.
+     *
+     * @param  list<int>  $excludedIds
+     */
+    private function scheduledCount(int $groupId, string $date, int $shiftTypeId, array $excludedIds): int
     {
         return RosterEntry::query()
             ->where('roster_version_id', $this->selection->rosterFor($groupId, CarbonImmutable::parse($date))?->latestVersion()?->getKey())
             ->whereDate('work_date', $date)
             ->where('shift_type_id', $shiftTypeId)
             ->where('status', RosterEntry::STATUS_SCHEDULED)
-            ->where('employee_id', '!=', $excludeEmployeeId)
+            ->whereNotIn('employee_id', $excludedIds)
             ->count();
     }
 }

@@ -9,6 +9,8 @@ use App\Models\LeaveType;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Leave balances as a ledger. The remaining balance is always the sum of the entries.
@@ -16,7 +18,10 @@ use Illuminate\Support\Facades\DB;
  */
 class LeaveLedger
 {
-    public function __construct(private WorkforceSettings $settings) {}
+    public function __construct(
+        private WorkforceSettings $settings,
+        private AuditLogger $audit,
+    ) {}
 
     public function balance(Employee $employee, LeaveType $type): int
     {
@@ -106,6 +111,28 @@ class LeaveLedger
             });
 
         return $credited;
+    }
+
+    /** Adds days to a balance by hand. Days below zero are taken off it, which is how a mistake is corrected. */
+    public function adjust(Employee $employee, LeaveType $type, int $days, string $reason, User $by): LeaveLedgerEntry
+    {
+        if (! $type->has_balance) {
+            throw ValidationException::withMessages(['leave_type_id' => $type->label().' ليس لها رصيد.']);
+        }
+
+        return DB::transaction(function () use ($employee, $type, $days, $reason, $by): LeaveLedgerEntry {
+            $this->audit->record(action: 'leave.adjust', subject: $employee, after: ['type' => $type->code, 'days' => $days], reason: $reason);
+
+            return $this->post(
+                employee: $employee,
+                type: $type,
+                kind: LeaveLedgerEntry::KIND_ADJUSTMENT,
+                amount: $days,
+                key: 'adjust:'.Str::uuid(),
+                reason: $reason,
+                by: $by,
+            );
+        });
     }
 
     /**

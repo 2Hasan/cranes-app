@@ -18,8 +18,6 @@ use Illuminate\Support\Facades\DB;
  */
 class CompensatoryDays
 {
-    private const LEAVE_CODE = 'compensatory';
-
     private const KEY = 'rest-cut';
 
     public function __construct(
@@ -109,7 +107,7 @@ class CompensatoryDays
      */
     public function settleDays(array $days, User $by): void
     {
-        $type = LeaveType::query()->where('code', self::LEAVE_CODE)->where('has_balance', true)->first();
+        $type = LeaveType::query()->where('code', LeaveType::COMPENSATORY)->where('has_balance', true)->first();
 
         if ($days === [] || $type === null) {
             return;
@@ -148,6 +146,23 @@ class CompensatoryDays
                 );
             }
         });
+    }
+
+    /**
+     * The days off of these people that were cut and added to their balance, the earliest first.
+     *
+     * @param  list<int>  $employeeIds
+     * @return array<int, list<string>> The dates by employee.
+     */
+    public function cutDays(array $employeeIds): array
+    {
+        return collect($this->credited($employeeIds))
+            ->filter(fn (array $day): bool => $day['amount'] > 0)
+            ->keys()
+            ->map(fn (string $day): array => explode(':', $day))
+            ->sortBy(1)
+            ->mapToGroups(fn (array $day): array => [(int) $day[0] => $day[1]])
+            ->toArray();
     }
 
     /**

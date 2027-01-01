@@ -9,13 +9,8 @@
                 @include('filament.rosters.modes', ['model' => 'mode', 'current' => $mode, 'modes' => ['day' => 'يوم', 'week' => 'أسبوع', 'range' => 'فترة']])
 
                 @if ($mode === 'range')
-                    <div class="ui-dates is-range" wire:key="range">
-                        @foreach (['dayDate' => 'من', 'lastDate' => 'إلى'] as $model => $label)
-                            <label class="ui-date">
-                                <span><span class="ui-muted">{{ $label }}</span> {{ \Carbon\CarbonImmutable::parse($$model)->format('j/n/Y') }}</span>
-                                <input type="date" wire:model.live="{{ $model }}" aria-label="{{ $label }} تاريخ" x-on:click="$el.showPicker?.()">
-                            </label>
-                        @endforeach
+                    <div wire:key="range">
+                        @include('filament.rosters.date-range', ['dates' => ['dayDate' => $dayDate, 'lastDate' => $lastDate]])
                     </div>
                 @else
                     <div class="ui-dates" wire:key="day">
@@ -33,6 +28,11 @@
                             <button type="button" class="ui-target" wire:click="goToday">اليوم</button>
                         @endif
                     </div>
+
+                    {{-- While editing it is beside the date of each day. --}}
+                    @if ($mode === 'day' && ! $editing && $this->canGiveOwedLeave())
+                        <button type="button" class="ui-target" wire:click="mountAction('leavePriority', { date: '{{ $dayDate }}' })">مستحقو الإجازة</button>
+                    @endif
                 @endif
 
                 @if (! $editing && ! $this->showsDuties())

@@ -5,6 +5,7 @@ namespace App\Filament\Pages;
 use App\Enums\AdminNavigation;
 use App\Filament\Concerns\ApprovesRosterChanges;
 use App\Filament\Concerns\EditsRosterEntries;
+use App\Filament\Concerns\GivesOwedLeave;
 use App\Filament\Concerns\WritesDayNotes;
 use App\Models\Roster;
 use App\Models\RosterEntry;
@@ -37,6 +38,7 @@ class DailySheetPage extends Page
 {
     use ApprovesRosterChanges;
     use EditsRosterEntries;
+    use GivesOwedLeave;
     use WritesDayNotes;
 
     /** The most days a chosen range holds. */

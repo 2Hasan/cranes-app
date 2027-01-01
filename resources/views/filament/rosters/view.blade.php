@@ -16,9 +16,19 @@
             @endif
 
             <div class="ui-toolbar">
-                @include('filament.rosters.modes', ['model' => 'gridMode', 'current' => $gridMode, 'modes' => ['day' => 'اليوم', 'week' => 'الأسبوع', 'month' => 'كل الأيام']])
+                @include('filament.rosters.modes', ['model' => 'gridMode', 'current' => $gridMode, 'modes' => ['day' => 'اليوم', 'week' => 'الأسبوع', 'all' => 'الكل', 'month' => 'ملخص']])
 
-                @if ($gridMode !== 'month')
+                @if ($gridMode === 'all')
+                    @php($dates = $this->dates())
+
+                    <div wire:key="range">
+                        @include('filament.rosters.date-range', ['dates' => ['fromDate' => $fromDate, 'toDate' => $toDate], 'min' => $dates[0], 'max' => end($dates)])
+                    </div>
+
+                    @if ([$fromDate, $toDate] !== [$dates[0], end($dates)])
+                        <button type="button" class="ui-target" wire:click="showWholePeriod">كل الأيام</button>
+                    @endif
+                @elseif ($gridMode !== 'month')
                     @include('filament.rosters.date-strip', ['dates' => $this->dates(), 'selected' => $this->selectedDay(), 'span' => $gridMode === 'week' ? 7 : 1])
                 @endif
             </div>

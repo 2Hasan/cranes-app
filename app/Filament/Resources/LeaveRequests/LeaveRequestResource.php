@@ -8,8 +8,10 @@ use App\Filament\Resources\LeaveRequests\Pages\ManageLeaveRequests;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
+use App\Services\ArabicCount;
 use App\Services\AuditLogger;
 use App\Services\LeaveAvailability;
+use App\Services\LeaveLedger;
 use App\Services\LeaveReport;
 use App\Services\LeaveRequests as LeaveRequestService;
 use App\Services\TabularReportPdf;
@@ -23,6 +25,7 @@ use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Utilities\Get;
@@ -31,6 +34,7 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\HtmlString;
 use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Facades\Excel;
@@ -94,6 +98,7 @@ class LeaveRequestResource extends Resource
             ])
             ->headerActions([
                 ...self::reportActions(),
+                self::addBalanceAction(),
                 Action::make('submit')
                     ->label('طلب إجازة')
                     ->modalSubmitActionLabel('إرسال الطلب')
@@ -298,6 +303,67 @@ class LeaveRequestResource extends Resource
     public static function canCreate(): bool
     {
         return false;
+    }
+
+    /** Adds compensatory or extra days to the balance of those chosen, or takes them off to correct a mistake. */
+    private static function addBalanceAction(): Action
+    {
+        return Action::make('addBalance')
+            ->label('إضافة رصيد')
+            ->icon('heroicon-o-plus-circle')
+            ->color('gray')
+            ->visible(fn (): bool => auth()->user()?->can('leave.approve') ?? false)
+            ->modalHeading('إضافة رصيد إجازات')
+            ->modalSubmitActionLabel('حفظ')
+            ->schema([
+                Select::make('employee_ids')
+                    ->label('الموظفون')
+                    ->multiple()
+                    ->options(fn (): array => Employee::query()->orderBy('full_name')->pluck('full_name', 'id')->all())
+                    ->searchable()
+                    ->required(),
+                ToggleButtons::make('leave_type_id')
+                    ->label('نوع الرصيد')
+                    ->options(fn (): array => LeaveType::query()->owed()->pluck('name', 'id')->all())
+                    ->inline()
+                    ->required(),
+                ToggleButtons::make('direction')
+                    ->label('العملية')
+                    ->options(['add' => 'إضافة', 'deduct' => 'خصم'])
+                    ->default('add')
+                    ->helperText('الخصم لتصحيح رصيد أُضيف بالخطأ.')
+                    ->inline()
+                    ->required(),
+                TextInput::make('days')
+                    ->label('عدد الأيام')
+                    ->integer()
+                    ->minValue(1)
+                    ->maxValue(365)
+                    ->required(),
+                Textarea::make('reason')
+                    ->label('السبب')
+                    ->helperText('يظهر للموظف في حركات رصيده.')
+                    ->rows(2)
+                    ->required()
+                    ->maxLength(250),
+            ])
+            ->action(function (array $data): void {
+                $isAdded = $data['direction'] === 'add';
+                $employees = Employee::query()->findMany($data['employee_ids']);
+                $type = LeaveType::query()->owed()->findOrFail($data['leave_type_id']);
+
+                DB::transaction(function () use ($employees, $type, $data, $isAdded): void {
+                    foreach ($employees as $employee) {
+                        app(LeaveLedger::class)->adjust($employee, $type, $isAdded ? (int) $data['days'] : -(int) $data['days'], $data['reason'], auth()->user());
+                    }
+                });
+
+                Notification::make()
+                    ->title($isAdded ? 'أُضيف الرصيد' : 'خُصم الرصيد')
+                    ->body($type->label().'، '.ArabicCount::days((int) $data['days']).': '.$employees->pluck('full_name')->implode('، '))
+                    ->success()
+                    ->send();
+            });
     }
 
     /**

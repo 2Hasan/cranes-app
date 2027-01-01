@@ -6,6 +6,7 @@ use App\Enums\EmployeeStatus;
 use App\Exports\RosterExport;
 use App\Filament\Concerns\ApprovesRosterChanges;
 use App\Filament\Concerns\EditsRosterEntries;
+use App\Filament\Concerns\GivesOwedLeave;
 use App\Filament\Concerns\WritesDayNotes;
 use App\Filament\Resources\CallSigns\CallSignResource;
 use App\Filament\Resources\Rosters\RosterResource;
@@ -50,19 +51,31 @@ class ViewRoster extends ViewRecord
 {
     use ApprovesRosterChanges;
     use EditsRosterEntries;
+    use GivesOwedLeave;
     use WritesDayNotes;
 
     protected static string $resource = RosterResource::class;
 
     protected string $view = 'filament.rosters.view';
 
-    /** 'day' lays one day out as the daily sheet does; 'week' lays seven days out one under the other; 'month' has a line for each person across the period. */
+    /**
+     * 'day' lays one day out as the daily sheet does; 'week' lays seven days out one under the other, and 'all' every day
+     * of the period or those between two dates; 'month' has a line for each person across the period.
+     */
     #[Url(as: 'view')]
     public string $gridMode = 'day';
 
     /** The day the day view shows, as Y-m-d; empty means the first day of the period. */
     #[Url(as: 'day')]
     public string $dayDate = '';
+
+    /** The first day of the 'all' view, as Y-m-d. */
+    #[Url(as: 'from')]
+    public string $fromDate = '';
+
+    /** The last day of the 'all' view, as Y-m-d. */
+    #[Url(as: 'to')]
+    public string $toDate = '';
 
     public function mount(int|string $record): void
     {
@@ -76,6 +89,45 @@ class ViewRoster extends ViewRecord
         if (! in_array($this->dayDate, $dates, true)) {
             $this->dayDate = in_array($today, $dates, true) ? $today : '';
         }
+
+        $this->updatedGridMode();
+    }
+
+    /** The 'all' view starts with every day of the period. */
+    public function updatedGridMode(): void
+    {
+        if ($this->gridMode === 'all') {
+            $this->updatedFromDate();
+        }
+    }
+
+    /** The last day follows the first one when they cross. */
+    public function updatedFromDate(): void
+    {
+        $this->keepRangeInPeriod();
+        $this->toDate = max($this->fromDate, $this->toDate);
+    }
+
+    /** The first day follows the last one when they cross. */
+    public function updatedToDate(): void
+    {
+        $this->keepRangeInPeriod();
+        $this->fromDate = min($this->fromDate, $this->toDate);
+    }
+
+    public function showWholePeriod(): void
+    {
+        $this->fromDate = $this->toDate = '';
+        $this->keepRangeInPeriod();
+    }
+
+    /** An empty date, or one outside the period, goes back to its end of the period. */
+    private function keepRangeInPeriod(): void
+    {
+        $dates = $this->dates();
+
+        $this->fromDate = in_array($this->fromDate, $dates, true) ? $this->fromDate : $dates[0];
+        $this->toDate = in_array($this->toDate, $dates, true) ? $this->toDate : $dates[count($dates) - 1];
     }
 
     public function getTitle(): string|Htmlable
@@ -194,16 +246,19 @@ class ViewRoster extends ViewRecord
     }
 
     /**
-     * The days on the page: the chosen one, or in the week view the seven from it, or fewer at the end of the period.
+     * The days on the page: the chosen one, or in the week view the seven from it, or fewer at the end of the period. The
+     * 'all' view has those between its two dates.
      *
      * @return list<array<string, mixed>>
      */
     public function sheets(): array
     {
-        $from = $this->selectedDay();
-        $to = $this->gridMode === 'week'
-            ? $from->addDays(6)->min(CarbonImmutable::instance($this->getRecord()->period_end))
-            : $from;
+        $from = $this->gridMode === 'all' ? CarbonImmutable::parse($this->fromDate) : $this->selectedDay();
+        $to = match ($this->gridMode) {
+            'all' => CarbonImmutable::parse($this->toDate),
+            'week' => $from->addDays(6)->min(CarbonImmutable::instance($this->getRecord()->period_end)),
+            default => $from,
+        };
 
         return app(DailySheet::class)->days(app(RosterSelection::class)->alongside($this->getRecord(), $from, $to));
     }
