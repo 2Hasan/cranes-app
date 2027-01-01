@@ -36,10 +36,16 @@
                 @endif
 
                 @if (! $editing && ! $this->showsDuties())
-                    <label class="ui-check">
-                        <input type="checkbox" wire:model.live="withOff">
-                        <span>إظهار من ليست لديه نوبة</span>
-                    </label>
+                    <div class="ui-toolbar">
+                        <label class="ui-check">
+                            <input type="checkbox" wire:model.live="withLeave">
+                            <span>إظهار من في إجازة</span>
+                        </label>
+                        <label class="ui-check">
+                            <input type="checkbox" wire:model.live="withOff">
+                            <span>إظهار من ليست لديه نوبة</span>
+                        </label>
+                    </div>
                 @endif
             </div>
 
@@ -64,7 +70,7 @@
                 {{-- The pictures on their way, then the button for a phone that only opens its share window on a tap. --}}
                 <div
                     wire:ignore
-                    wire:key="pictures-{{ $show }}-{{ $this->shareLabel() }}-{{ $withOff ? 'all' : 'shifts' }}"
+                    wire:key="pictures-{{ $show }}-{{ $this->shareLabel() }}-{{ $withOff ? 'all' : 'shifts' }}-{{ $withLeave ? 'leave' : 'present' }}"
                     class="ui-note"
                     role="status"
                     x-data="{ made: 0, total: 0, files: null }"

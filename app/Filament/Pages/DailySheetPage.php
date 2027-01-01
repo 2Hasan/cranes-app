@@ -76,6 +76,10 @@ class DailySheetPage extends Page
     #[Session]
     public bool $withOff = false;
 
+    /** Whether the sheet also lists those on leave. The picture and the PDF follow it, and editing always shows them. */
+    #[Session]
+    public bool $withLeave = true;
+
     public static function canAccess(): bool
     {
         return self::canEdit() || (auth()->user()?->can('employees.view') ?? false);
@@ -137,7 +141,7 @@ class DailySheetPage extends Page
      */
     public function sheets(): array
     {
-        return app(DailySheet::class)->between($this->day(), $this->lastDay(), $this->editing);
+        return app(DailySheet::class)->between($this->day(), $this->lastDay(), $this->editing, $this->withLeave);
     }
 
     /**
@@ -246,8 +250,8 @@ class DailySheetPage extends Page
                 ->action(fn () => response()->streamDownload(function (): void {
                     echo match (true) {
                         $this->showsDuties() => app(DutySheetPdf::class)->render($this->day(), $this->lastDay()),
-                        $this->day()->lt($this->lastDay()) => app(DailySheetPdf::class)->renderBetween($this->day(), $this->lastDay(), $this->withOff),
-                        default => app(DailySheetPdf::class)->render($this->day(), $this->withOff),
+                        $this->day()->lt($this->lastDay()) => app(DailySheetPdf::class)->renderBetween($this->day(), $this->lastDay(), $this->withOff, $this->withLeave),
+                        default => app(DailySheetPdf::class)->render($this->day(), $this->withOff, $this->withLeave),
                     };
                 }, $this->shareName().'.pdf', ['Content-Type' => 'application/pdf'])),
             Action::make('note')

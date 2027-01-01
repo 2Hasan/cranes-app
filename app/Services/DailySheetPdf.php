@@ -22,11 +22,11 @@ class DailySheetPdf
 
     /**
      * Renders one day's sheet as an Arabic PDF, as {@see renderBetween()} does. With $withOff it also lists those with no
-     * shift.
+     * shift, and without $withLeave it leaves out those on leave.
      */
-    public function render(CarbonImmutable $day, bool $withOff = false): string
+    public function render(CarbonImmutable $day, bool $withOff = false, bool $withLeave = true): string
     {
-        return $this->renderBetween($day, $day, $withOff);
+        return $this->renderBetween($day, $day, $withOff, $withLeave);
     }
 
     /**
@@ -34,9 +34,9 @@ class DailySheetPdf
      * for the names when there is an extra shift, and when a page does not hold its days. They have a page each when two
      * would be too small to read.
      */
-    public function renderBetween(CarbonImmutable $from, CarbonImmutable $to, bool $withOff = false): string
+    public function renderBetween(CarbonImmutable $from, CarbonImmutable $to, bool $withOff = false, bool $withLeave = true): string
     {
-        $sheets = $this->sheet->between($from, $to);
+        $sheets = $this->sheet->between($from, $to, withLeave: $withLeave);
         $shifts = max(1, ...array_map(fn (array $sheet): int => count($sheet['shifts']), $sheets));
         $sizes = array_filter(self::SIZES, fn (float $size): bool => $size * $shifts <= self::SHIFTS_ACROSS) ?: [min(self::SIZES)];
 

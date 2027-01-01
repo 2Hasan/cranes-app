@@ -35,15 +35,16 @@ class DailySheet
     }
 
     /**
-     * The sheet of each day from one day to another, as {@see build()} makes them.
+     * The sheet of each day from one day to another, as {@see build()} makes them. Without $withLeave the published
+     * ones leave out those on leave.
      *
      * @return list<array<string, mixed>>
      */
-    public function between(CarbonImmutable $from, CarbonImmutable $to, bool $editing = false): array
+    public function between(CarbonImmutable $from, CarbonImmutable $to, bool $editing = false, bool $withLeave = true): array
     {
         return $editing
             ? $this->days($this->selection->newest($from, $to))
-            : $this->days($this->selection->published($from, $to), withEmptyExtras: false);
+            : $this->days($this->selection->published($from, $to), withEmptyExtras: false, withLeave: $withLeave);
     }
 
     /**
@@ -52,6 +53,7 @@ class DailySheet
      *
      * @param  array<string, list<int>>  $versionIds  The versions on show, by date.
      * @param  bool  $withEmptyExtras  Whether an extra shift has its column on a day nobody is on it.
+     * @param  bool  $withLeave  Whether those on leave are on the sheet.
      * @return list<array{
      *     date: string, weekday: string, date_label: string, has_roster: bool,
      *     shifts: list<array{id: int, code: string, name: string, hours: string, groups: string, people: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, cut: ?string, note: ?string}>, away: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, cut: ?string, note: ?string}>}>,
@@ -59,7 +61,7 @@ class DailySheet
      *     off: list<array{label: string, groups: string, people: list<array{entry_id: ?int, employee_id: int, name: string, code: string, group: string, kind: string, cover: bool, cut: ?string, note: ?string}>}>
      * }>
      */
-    public function days(array $versionIds, bool $withEmptyExtras = true): array
+    public function days(array $versionIds, bool $withEmptyExtras = true, bool $withLeave = true): array
     {
         if ($versionIds === []) {
             return [];
@@ -68,9 +70,10 @@ class DailySheet
         $dates = array_keys($versionIds);
         $shifts = ShiftType::query()->where('is_active', true)->orderBy('starts_at')->get();
         $entries = $this->schedule->entries($versionIds)
+            ->reject(fn (RosterEntry $entry): bool => ! $withLeave && $entry->isOnLeave())
             ->groupBy(fn (RosterEntry $entry): string => $entry->work_date->toDateString());
         $leaves = $this->schedule->leaves(CarbonImmutable::parse(min($dates)), CarbonImmutable::parse(max($dates)))
-            ->filter(fn (LeaveRequest $leave): bool => $leave->employee?->work_type === WorkType::Shift);
+            ->filter(fn (LeaveRequest $leave): bool => $withLeave && $leave->employee?->work_type === WorkType::Shift);
         $notes = $this->notes->between(CarbonImmutable::parse(min($dates)), CarbonImmutable::parse(max($dates)));
 
         return array_map(function (string $date) use ($entries, $leaves, $shifts, $withEmptyExtras, $notes, $versionIds): array {
